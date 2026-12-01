@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Kids Filter",
+  "version": "0.1.0",
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*"],
+      "js": ["content.js"]
+    }
+  ]
+}
