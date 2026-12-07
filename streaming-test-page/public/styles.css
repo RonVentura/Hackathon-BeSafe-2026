@@ -1,0 +1,68 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  height: 100vh;
+  font-family: system-ui, "Segoe UI", Arial, sans-serif;
+}
+
+/* ---------- harness panel ---------- */
+.panel {
+  grid-column: 2; grid-row: 1;
+  overflow-y: auto;
+  padding: 14px;
+  background: #f4f1ea;
+  border-inline-start: 1px solid #d8d2c4;
+  font-size: 14px;
+}
+.panel h1 { font-size: 18px; margin: 0 0 4px; }
+.panel h2 { font-size: 15px; margin: 16px 0 6px; }
+.panel .hint { margin: 0 0 12px; color: #6b6457; font-size: 12px; }
+.panel label { display: block; margin: 8px 0; }
+.panel label.check { display: flex; gap: 6px; align-items: center; }
+.panel select, .panel input[type=number] { width: 100%; margin-top: 3px; padding: 4px; }
+.panel fieldset { border: 1px solid #d8d2c4; border-radius: 6px; margin: 12px 0; }
+.panel .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.panel button { padding: 6px 10px; cursor: pointer; }
+.panel .info { font-size: 12px; background: #fff; border-radius: 6px; padding: 8px; white-space: pre-wrap; }
+.panel .status { margin-top: 8px; }
+#conversations a { display: block; padding: 4px 6px; border-radius: 4px; color: inherit; text-decoration: none; }
+#conversations a.active { background: #e3dccb; }
+
+/* ---------- simulated site ---------- */
+.site { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+.thread { flex: 1; overflow-y: auto; padding: 24px max(24px, calc(50% - 380px)); }
+.composer { display: flex; gap: 8px; padding: 12px max(24px, calc(50% - 380px)); border-top: 1px solid #e5e5e5; }
+.composer textarea { flex: 1; resize: none; padding: 10px; border-radius: 12px; border: 1px solid #ccc; font: inherit; }
+.composer button { min-width: 72px; border-radius: 12px; border: 0; cursor: pointer; font-weight: 600; }
+
+.markdown p, .markdown li { line-height: 1.6; }
+.markdown p { margin: 0 0 10px; }
+.stream-error { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #fdecec; color: #a11; }
+.turn-actions { display: flex; gap: 6px; margin-top: 6px; }
+.turn-actions button { font-size: 12px; padding: 2px 8px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; }
+.thinking-header { font-size: 13px; color: #777; background: none; border: 0; padding: 0; cursor: pointer; }
+.thinking-body { font-size: 13px; color: #888; border-inline-start: 2px solid #ddd; padding-inline-start: 8px; margin: 4px 0 10px; white-space: pre-wrap; }
+
+/* ChatGPT-like skin */
+.skin-chatgpt .site { background: #fff; color: #0d0d0d; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skin-chatgpt [data-turn-key] { margin: 0 0 22px; }
+.skin-chatgpt [data-talvt-turn-state] > * + * { margin-top: 14px; }
+.skin-chatgpt [data-user-message-bubble] {
+  margin-left: auto; max-width: 70%; width: fit-content;
+  background: #f0f0f0; border-radius: 18px; padding: 10px 16px;
+}
+.skin-chatgpt .composer button { background: #0d0d0d; color: #fff; }
+
+/* Gemini-like skin: custom elements need an explicit display */
+.skin-gemini .site { background: #fff; color: #1f1f1f; }
+user-query, model-response, message-content, model-thoughts, response-container, thinking-overlay,
+model-response-content, structured-content-container { display: block; }
+.skin-gemini .conversation-container { margin: 0 0 24px; }
+.skin-gemini user-query .query-text {
+  margin-left: auto; max-width: 70%; width: fit-content;
+  background: #e9eef6; border-radius: 18px 4px 18px 18px; padding: 10px 16px; margin-bottom: 14px;
+}
+.skin-gemini .composer button { background: #0b57d0; color: #fff; }

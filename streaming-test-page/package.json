@@ -1,0 +1,16 @@
+{
+  "name": "streaming-test-page",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local page that mimics ChatGPT/Gemini streaming, with a mock filter API and an automated no-flash test",
+  "scripts": {
+    "start": "node server.js",
+    "test:sanity": "node tests/flash-test.mjs",
+    "test:reference": "node tests/flash-test.mjs --reference",
+    "test:ext": "node tests/flash-test.mjs --ext"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  }
+}
