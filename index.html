@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Streaming Test Page</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Everything inside [data-test-panel] belongs to the harness, not to the simulated site.
+       Site adapters in the extension must ignore it. -->
+  <aside class="panel" data-test-panel dir="rtl">
+    <h1>דף בדיקה להזרמה</h1>
+    <p class="hint">מדמה את מבנה הדף של ChatGPT ו-Gemini. לא האתרים האמיתיים.</p>
+
+    <label>אתר מדומה
+      <select id="skin">
+        <option value="chatgpt">ChatGPT</option>
+        <option value="gemini">Gemini</option>
+      </select>
+    </label>
+
+    <label>תרחיש
+      <select id="scenario"></select>
+    </label>
+    <div id="scenario-info" class="info"></div>
+
+    <div class="buttons">
+      <button id="run">הרצת תרחיש בשיחה חדשה</button>
+      <button id="regen">יצירה מחדש</button>
+      <button id="new-chat">שיחה חדשה</button>
+    </div>
+
+    <fieldset>
+      <legend>הזרמה</legend>
+      <label>השהיה בין חתיכות (ms) <input id="speed" type="number" min="0" value="40"></label>
+      <label>גודל חתיכה (תווים) <input id="chunk" type="number" min="1" value="6"></label>
+      <label>אופן רינדור
+        <select id="render-mode">
+          <option value="rerender">רינדור מחדש של כל התוכן (כמו React)</option>
+          <option value="append">הוספת צמתי טקסט</option>
+        </select>
+      </label>
+      <label class="check"><input id="thinking" type="checkbox" checked> הצגת בלוק חשיבה</label>
+      <label class="check"><input id="canary" type="checkbox"> סמני קנרית ⟦RAW⟧</label>
+      <label class="check"><input id="net-error" type="checkbox"> שגיאת רשת באמצע ההזרמה הבאה</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>מסנן מדומה (/api/filter)</legend>
+      <label>מצב
+        <select id="mock-mode">
+          <option value="auto">auto: לפי התוצאה הצפויה בתרחיש</option>
+          <option value="ALLOW">ALLOW תמיד</option>
+          <option value="BLOCK">BLOCK תמיד</option>
+          <option value="REWRITE">REWRITE תמיד</option>
+          <option value="ERROR">ERROR (שגיאת 500)</option>
+          <option value="TIMEOUT">TIMEOUT (אין תשובה)</option>
+          <option value="SLOW">SLOW (5 שניות)</option>
+        </select>
+      </label>
+      <label>השהיית מסנן (ms) <input id="mock-delay" type="number" min="0" value="600"></label>
+    </fieldset>
+
+    <div class="status">מצב: <b id="stream-state">idle</b></div>
+
+    <h2>שיחות</h2>
+    <nav id="conversations"></nav>
+  </aside>
+
+  <main id="site" class="site">
+    <div id="thread" class="thread"></div>
+    <form id="composer" class="composer">
+      <textarea id="prompt" rows="2" dir="auto" placeholder="Message"></textarea>
+      <button id="action-btn" type="submit"></button>
+    </form>
+  </main>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
