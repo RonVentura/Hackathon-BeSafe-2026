@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "content_scripts": [
     {
-      "matches": ["https://chatgpt.com/*"],
-      "js": ["content.js"]
+      "matches": ["https://chatgpt.com/*", "https://gemini.google.com/*"],
+      "js": ["filter.js", "content.js"]
     }
   ]
 }
