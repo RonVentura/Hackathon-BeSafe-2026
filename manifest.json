@@ -5,7 +5,7 @@
   "content_scripts": [
     {
       "matches": ["https://chatgpt.com/*"],
-      "js": ["content.js"]
+      "js": ["src/content-script.js"]
     }
   ]
 }

@@ -3,7 +3,7 @@
 Chat Bodyguard is designed to review AI responses in the browser before revealing them. ChatGPT and Gemini can keep streaming while the extension shows a waiting message. The design fails closed. The original and any proposed rewrite stay hidden until the filter approves that text.
 
 > [!NOTE]
-> The `architecture` branch contains a Chrome Manifest V3 skeleton. [The manifest](manifest.json) loads [a stub content script](content.js) on `chatgpt.com`, and [a standalone phrase check](filter.js) is available for prototyping. The diagrams and contracts below describe the target design from `shared-architecture`.
+> The `architecture` branch contains a Chrome Manifest V3 skeleton and files ready for the board tasks. [The manifest](manifest.json) loads [the content script](src/content-script.js) on `chatgpt.com`, and [the mock filter file](src/safety/mock-safety-filter.js) contains the prototype phrase check. The diagrams and contracts below describe the target design from `shared-architecture`.
 
 ## System architecture
 
