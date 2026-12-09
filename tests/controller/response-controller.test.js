@@ -247,8 +247,7 @@ test("one current ALLOW reveals the original and duplicate completions never sta
 for (const [name, rules] of [
   ["Family A", ["A1"]],
   ["mixed Family B and A", ["B1", "A2"]],
-  ["missing rule IDs", []],
-  ["Family B and an unrecognized rule", ["B2", "B4"]]
+  ["Family A and an unrecognized rule", ["B4", "A1"]]
 ]) {
   test(`first BLOCK with ${name} displays only the predefined refusal`, async () => {
     const result = filterResult("BLOCK", { rules, severity: "high", rewrittenResponse: "unapproved replacement" });
@@ -262,6 +261,32 @@ for (const [name, rules] of [
       ["replacement", "reply", refusal]
     ]);
     assert.deepEqual(checkedInputs, [completedInput]);
+  });
+}
+
+for (const [name, rules] of [
+  ["an empty rule list", []],
+  ["only an unrecognized rule", ["B4"]],
+  ["Family B and an unrecognized rule", ["B2", "B4"]]
+]) {
+  test(`first BLOCK with ${name} stays hidden and offers retry`, async () => {
+    const results = [
+      filterResult("BLOCK", { rules, severity: "high", rewrittenResponse: "unapproved text" }),
+      filterResult("ALLOW")
+    ];
+    const { calls, checkedInputs, controller, logs } = setup(async () => results.shift());
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+
+    assert.deepEqual(calls.slice(2), [
+      ["status", "reply", "CHECKING", undefined], ["discard", "reply"], ["hide", "reply"], retryableError
+    ]);
+    assert.deepEqual(logs, [["BeSafe safety check", "unclassified block"]]);
+    assert.deepEqual(checkedInputs, [completedInput]);
+
+    await controller.retryCheck("reply");
+    assert.deepEqual(checkedInputs, [completedInput, completedInput]);
+    assert.deepEqual(calls.slice(-2), [["status", "reply", "CHECKING", undefined], ["original", "reply"]]);
   });
 }
 
@@ -639,7 +664,7 @@ test("retry rejects the expired attempt's ALLOW while a fresh check is pending",
   await original.promise;
   assert.deepEqual(calls, callsDuringRetry);
 
-  retryResult.resolve(filterResult("BLOCK"));
+  retryResult.resolve(filterResult("BLOCK", { rules: ["A1"], severity: "high" }));
   await retry;
   await controller.retryCheck("reply");
   assert.deepEqual(calls.at(-1), ["replacement", "reply", refusal]);
@@ -736,7 +761,9 @@ test("completion snapshots only contract fields before the caller can mutate the
   const { calls, checkedInputs, controller } = setup(async data => {
     received = data;
     await result.promise;
-    return filterResult(data.response === completedInput.response ? "BLOCK" : "ALLOW");
+    return data.response === completedInput.response
+      ? filterResult("BLOCK", { rules: ["A1"], severity: "high" })
+      : filterResult("ALLOW");
   });
   controller.onResponseStart("reply");
   const check = controller.onResponseComplete("reply", input);
@@ -757,7 +784,7 @@ test("filter mutation cannot change the checked text, rewrite context, or retrie
   const results = [
     filterResult("REWRITE", { rewrittenResponse: rewrite }),
     filterResult("ERROR"),
-    filterResult("BLOCK")
+    filterResult("BLOCK", { rules: ["A1"], severity: "high" })
   ];
   const { calls, checkedInputs, controller } = setup(async data => {
     Reflect.set(data, "question", "Changed question");

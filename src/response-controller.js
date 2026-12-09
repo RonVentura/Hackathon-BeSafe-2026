@@ -142,13 +142,17 @@ function createResponseController(dependencies) {
         return;
       }
       if (firstCheck.action === "BLOCK") {
-        if (firstCheck.rules.length > 0 && firstCheck.rules.every(rule => ["B1", "B2", "B3"].includes(rule))) {
+        const { rules } = firstCheck;
+        if (rules.includes("A1") || rules.includes("A2")) {
+          ui.showReplacement(responseId, refusal);
+          clearCheckState(response);
+          response.status = "BLOCK";
+        } else if (rules.length > 0 && rules.every(rule => ["B1", "B2", "B3"].includes(rule))) {
           showSupportiveFallback(responseId, response, data);
-          return;
+        } else {
+          console.debug("BeSafe safety check", "unclassified block");
+          finishResponse(responseId, response, "ERROR", data);
         }
-        ui.showReplacement(responseId, refusal);
-        clearCheckState(response);
-        response.status = "BLOCK";
         return;
       }
 
