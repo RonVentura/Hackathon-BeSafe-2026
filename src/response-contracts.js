@@ -1,3 +1,16 @@
+/**
+ * Both adapters tag the outer reply container with the ID for the generation
+ * they extract. On regeneration, the adapter clears approval before new text
+ * can paint, assigns a fresh ID, and reports the superseded ID to the controller.
+ */
+const BESAFE_RESPONSE_ID_ATTRIBUTE = "data-besafe-response-id";
+
+/**
+ * Only the value "true" approves the original text for the current generation.
+ * Early protection CSS hides unapproved native reply containers before they have an ID.
+ */
+const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
+
 /** @typedef {string} ResponseId */
 /** @typedef {"STREAMING" | "CHECKING" | "RECHECKING" | "ERROR" | "CANCELLED"} Status */
 /** @typedef {"ALLOW" | "REWRITE" | "BLOCK" | "ERROR"} FilterAction */
@@ -26,13 +39,19 @@
  */
 
 /**
+ * Owns all filter calls and decisions. Validates each result for the current
+ * conversation, response and check attempt. A rewrite requires a second ALLOW.
+ * Discards stale checks and UI instructions on cancellation, regeneration and
+ * navigation. On cancellation, issues the new hide and CANCELLED instructions
+ * after clearing the earlier UI state.
+ *
  * @typedef {object} ResponseController
- * @property {(responseId: ResponseId) => void} onResponseStart
+ * @property {(responseId: ResponseId, replacesResponseId?: ResponseId) => void} onResponseStart May arrive before the reply element. On regeneration, identifies the superseded response.
  * @property {(responseId: ResponseId, data: FilterInput) => Promise<void>} onResponseComplete
  * @property {(responseId: ResponseId) => void} onResponseCancelled
  * @property {() => void} onConversationChange
  * @property {(responseId: ResponseId) => void} onResponseError
- * @property {(responseId: ResponseId) => Promise<void>} retryCheck
+ * @property {(responseId: ResponseId) => Promise<void>} retryCheck Starts a fresh check attempt for a current response with completed input.
  */
 
 /**
@@ -41,9 +60,16 @@
  */
 
 /**
+ * Executes controller instructions by matching the exact ID on a connected
+ * reply in the current conversation. If the element or tag arrives late, keeps
+ * the latest requested visibility and status or replacement for that ID and
+ * applies them only while current. An enabled retry calls the controller's
+ * retryCheck with the same ID.
+ *
  * @typedef {object} ResponseUI
- * @property {(responseId: ResponseId) => void} hideResponse
- * @property {(responseId: ResponseId, status: Status) => void} showStatus
- * @property {(responseId: ResponseId) => void} showOriginalResponse
- * @property {(responseId: ResponseId, text: string) => void} showReplacement
+ * @property {(responseId: ResponseId) => void} hideResponse Clears original approval for this generation.
+ * @property {(responseId: ResponseId, status: Status, options?: { canRetry?: boolean }) => void} showStatus Offers retry only when the controller enables it.
+ * @property {(responseId: ResponseId) => void} showOriginalResponse Sets approval for this generation and clears its status card.
+ * @property {(responseId: ResponseId, text: string) => void} showReplacement Renders the controller-provided text while keeping the original hidden.
+ * @property {(responseId: ResponseId) => void} discardResponse Clears queued instructions and removes the card and its retry control.
  */
