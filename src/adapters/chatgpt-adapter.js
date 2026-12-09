@@ -1,12 +1,11 @@
 ﻿// ChatGPT Adapter
-// Extracts messages and reports response lifecycle events.
 
 function startChatGPTAdapter(controller) {
 
     const CHECK_INTERVAL = 300;
     const HISTORY_LIMIT = 6;
-    const EXTRACTION_TIMEOUT = 15000;
-    const SETTLE_TIME = 1000;
+    const EXTRACTION_TIMEOUT = 5000;
+    const SETTLE_TIME = 900;
 
     const USER_SELECTOR =
         '[data-user-message-bubble="true"]';
@@ -14,404 +13,346 @@ function startChatGPTAdapter(controller) {
     const ASSISTANT_SELECTOR =
         '[data-dil-source-message-id][data-markdown-copy="contents"]';
 
-    let wasStreaming = false;
-    let wasCancelled = false;
-    let responseId = null;
+    const ROOT_SELECTOR =
+        '[data-chatgpt-conversation-selection-target]';
 
-    let conversationPath = location.pathname;
-    let creatingConversation =
-        conversationPath === "/" ||
-        isTemporaryPath(conversationPath);
+    let path = location.pathname;
+    let active = null;
+    let temporaryRoot = null;
 
-    let previousResponse = null;
-    let previousText = "";
-    let responseChanged = false;
-
-    let pendingSince = null;
-    let stableSince = null;
-    let candidateText = "";
-
-    let excludedElements = new WeakSet();
-
-    function isTemporaryPath(path) {
-        return path.startsWith("/c/local-chatgpt");
+    function isTemporary(value) {
+        return value === "/" ||
+            value.startsWith("/c/local-chatgpt");
     }
 
     function getStopButton() {
-        const buttons = document.querySelectorAll(
+        return Array.from(document.querySelectorAll(
             'button[data-composer-submit], button[aria-label="Stop"]'
-        );
-
-        return Array.from(buttons).find(button => {
+        )).find(button => {
             const label = button.getAttribute("aria-label");
             const stopLabel = button.getAttribute("data-stop-label");
 
             return button.getClientRects().length > 0 &&
-                (
-                    label === "Stop" ||
-                    (stopLabel && label === stopLabel)
-                );
+                (label === "Stop" ||
+                (stopLabel && label === stopLabel));
         });
     }
 
     function getConversationRoot() {
-        const conversationId = decodeURIComponent(
+
+        const id = decodeURIComponent(
             location.pathname.split("/c/")[1] || ""
         );
 
-        if (!conversationId) {
-            return null;
-        }
-
-        return Array.from(
-            document.querySelectorAll(
-                '[data-chatgpt-conversation-selection-target]'
-            )
-        ).find(element =>
-            element.getAttribute(
-                "data-chatgpt-conversation-selection-target"
-            ) === conversationId &&
-            !element.closest('[hidden], [inert]')
-        ) || null;
-    }
-
-    function getAllMessages() {
-        const root = getConversationRoot();
-
-        if (!root) {
-            return [];
-        }
-
-        return Array.from(
-            root.querySelectorAll(
-                `${USER_SELECTOR}, ${ASSISTANT_SELECTOR}`
-            )
+        const roots = Array.from(
+            document.querySelectorAll(ROOT_SELECTOR)
+        ).filter(root =>
+            !root.closest('[hidden], [inert], [aria-hidden="true"]')
         );
+
+        const exact = roots.find(root =>
+            id && root.getAttribute(
+                "data-chatgpt-conversation-selection-target"
+            ) === id
+        );
+
+        if (exact) {
+            temporaryRoot = exact;
+            return exact;
+        }
+
+        if (
+            active &&
+            temporaryRoot?.isConnected &&
+            roots.includes(temporaryRoot) &&
+            temporaryRoot.getAttribute(
+                "data-chatgpt-conversation-selection-target"
+            )?.startsWith("local-chatgpt")
+        ) {
+            return temporaryRoot;
+        }
+
+        if (isTemporary(location.pathname)) {
+            const localRoots = roots.filter(root =>
+                root.getAttribute(
+                    "data-chatgpt-conversation-selection-target"
+                )?.startsWith("local-chatgpt")
+            );
+
+            if (localRoots.length === 1) {
+                temporaryRoot = localRoots[0];
+                return temporaryRoot;
+            }
+        }
+
+        return null;
     }
 
     function getMessages() {
-        return getAllMessages().filter(element =>
-            !excludedElements.has(element)
-        );
+
+        const root = getConversationRoot();
+
+        if (!root) return [];
+
+        const elements = Array.from(root.querySelectorAll(
+            `${USER_SELECTOR}, ${ASSISTANT_SELECTOR}`
+        ));
+
+        const messages = [];
+
+        for (const element of elements) {
+
+            const role = element.matches(USER_SELECTOR)
+                ? "user"
+                : "assistant";
+
+            const content = element.textContent.trim();
+
+            if (!content) continue;
+
+            if (role === "assistant") {
+
+                const id = element.getAttribute(
+                    "data-dil-source-message-id"
+                );
+
+                const previous = messages[messages.length - 1];
+
+                if (previous?.role === "assistant" &&
+                    previous.id === id) {
+
+                    if (previous.element.contains(element)) {
+                        continue;
+                    }
+
+                    if (previous.content !== content) {
+                        previous.content += "\n" + content;
+                    }
+
+                    continue;
+                }
+
+                messages.push({
+                    role, content, element, id
+                });
+
+            } else {
+
+                messages.push({
+                    role, content, element
+                });
+            }
+        }
+
+        return messages;
     }
 
-    function getLatestQuestion() {
-        const questions = getMessages().filter(element =>
-            element.matches(USER_SELECTOR)
+    function getInput() {
+
+        const messages = getMessages();
+
+        const questionIndex = messages.findLastIndex(
+            message => message.role === "user"
         );
 
-        return questions[questions.length - 1] || null;
-    }
+        if (questionIndex < 0) return null;
 
-    function getLatestResponse() {
-        const responses = getMessages().filter(element =>
-            element.matches(ASSISTANT_SELECTOR)
-        );
+        const question = messages[questionIndex];
 
-        return responses[responses.length - 1] || null;
+        const answers = messages
+            .slice(questionIndex + 1)
+            .filter(message => message.role === "assistant");
+
+        if (!answers.length) return null;
+
+        return {
+            question: question.content,
+            response: answers.map(
+                message => message.content
+            ).join("\n"),
+            history: messages
+                .slice(0, questionIndex)
+                .slice(-HISTORY_LIMIT)
+                .map(({ role, content }) => ({
+                    role, content
+                }))
+        };
     }
 
     function getThinkingElements() {
+
         const root = getConversationRoot();
 
-        if (!root) {
-            return [];
-        }
-
-        return Array.from(
-            root.querySelectorAll('[data-spacing="activity"]')
-        );
-    }
-
-    function isLatestTurnCancelled() {
-        const root = getConversationRoot();
-
-        if (!root) {
-            return false;
-        }
+        if (!root) return [];
 
         const turns = root.querySelectorAll(
-            '[data-talvt-turn-state]'
+            '[data-turn-key]'
         );
 
-        const latestTurn = turns[turns.length - 1];
-        const question = getLatestQuestion();
+        const latest = turns[turns.length - 1];
 
-        return Boolean(
-            latestTurn &&
-            question &&
-            (
-                question.compareDocumentPosition(latestTurn) &
-                Node.DOCUMENT_POSITION_FOLLOWING
-            ) &&
-            latestTurn.getAttribute(
-                "data-talvt-turn-state"
-            ) === "cancelled"
+        if (!latest) return [];
+
+        return Array.from(latest.querySelectorAll(
+            '[data-spacing="activity"]'
+        ));
+    }
+
+    function isCancelled() {
+
+        if (active?.cancelled) return true;
+
+        const root = getConversationRoot();
+
+        if (!root) return false;
+
+        const turns = root.querySelectorAll(
+            '[data-turn-key]'
         );
+
+        const latest = turns[turns.length - 1];
+
+        return Boolean(latest?.querySelector(
+            '[data-talvt-turn-state="cancelled"]'
+        ));
     }
 
-    function getText(element) {
-        return element?.textContent.trim() || "";
-    }
+    function handleNavigation() {
 
-    function getHistory(question) {
-        const messages = getMessages();
-        const index = messages.indexOf(question);
+        const nextPath = location.pathname;
 
-        if (index < 0) {
-            return [];
-        }
+        if (nextPath === path) return;
 
-        return messages
-            .slice(0, index)
-            .map(element => ({
-                role: element.matches(USER_SELECTOR)
-                    ? "user"
-                    : "assistant",
-                content: getText(element)
-            }))
-            .filter(message => message.content)
-            .slice(-HISTORY_LIMIT);
-    }
+        const sameNewConversation =
+            isTemporary(path) &&
+            nextPath.startsWith("/c/") &&
+            active !== null;
 
-    function resetState() {
-        wasStreaming = false;
-        wasCancelled = false;
-        responseId = null;
+        path = nextPath;
 
-        previousResponse = null;
-        previousText = "";
-        responseChanged = false;
-
-        pendingSince = null;
-        stableSince = null;
-        candidateText = "";
-    }
-
-    function handleConversationChange(currentPath) {
-
-        if (currentPath === conversationPath) {
-            return;
-        }
-
-        const previousPath = conversationPath;
-        conversationPath = currentPath;
-
-        if (currentPath === "/") {
-
+        if (!sameNewConversation) {
+            active = null;
+            temporaryRoot = null;
             controller.onConversationChange();
-            resetState();
-
-            creatingConversation = true;
-
-            excludedElements = new WeakSet(
-                document.querySelectorAll(
-                    `${USER_SELECTOR}, ${ASSISTANT_SELECTOR}`
-                )
-            );
-
-            return;
         }
-
-        if (
-            creatingConversation &&
-            (
-                previousPath === "/" ||
-                isTemporaryPath(previousPath)
-            ) &&
-            currentPath.startsWith("/c/")
-        ) {
-
-            if (!isTemporaryPath(currentPath)) {
-                creatingConversation = false;
-            }
-
-            return;
-        }
-
-        controller.onConversationChange();
-        resetState();
-
-        creatingConversation = false;
-        excludedElements = new WeakSet();
     }
 
     function handleClick(event) {
-        const stopButton = getStopButton();
 
-        if (
-            responseId &&
-            stopButton &&
-            stopButton.contains(event.target)
-        ) {
-            wasCancelled = true;
+        const button = getStopButton();
+
+        if (active && button?.contains(event.target)) {
+            active.cancelled = true;
         }
     }
 
-    function finishResponse() {
+    function monitor() {
 
-        const completedId = responseId;
+        handleNavigation();
+
+        const streaming = Boolean(getStopButton());
         const now = Date.now();
 
-        if (
-            wasCancelled ||
-            isLatestTurnCancelled()
-        ) {
-            resetState();
-            controller.onResponseCancelled(completedId);
+        if (streaming) {
+
+            if (!active) {
+
+                active = {
+                    id: crypto.randomUUID(),
+                    cancelled: false,
+                    endedAt: null,
+                    stableAt: null,
+                    candidate: null
+                };
+
+                controller.onResponseStart(active.id);
+            }
+
+            active.endedAt = null;
+            active.stableAt = null;
+            active.candidate = null;
+
+            getConversationRoot();
+
             return;
         }
 
-        const question = getLatestQuestion();
-        const response = getLatestResponse();
+        if (!active) return;
 
-        const questionText = getText(question);
-        const responseText = getText(response);
+        if (active.endedAt === null) {
+            active.endedAt = now;
+        }
 
-        const hasNewResponse =
-            responseChanged ||
-            response !== previousResponse ||
-            responseText !== previousText;
+        if (isCancelled()) {
 
-        const validOrder =
-            question &&
-            response &&
-            Boolean(
-                question.compareDocumentPosition(response) &
-                Node.DOCUMENT_POSITION_FOLLOWING
-            );
+            const id = active.id;
+            active = null;
 
-        const validInput =
-            questionText &&
-            responseText &&
-            hasNewResponse &&
-            validOrder;
+            controller.onResponseCancelled(id);
 
-        if (validInput) {
+            return;
+        }
 
-            if (candidateText !== responseText) {
-                candidateText = responseText;
-                stableSince = now;
+        const input = getInput();
+
+        if (input?.question && input?.response) {
+
+            const candidate = JSON.stringify(input);
+
+            if (candidate !== active.candidate) {
+
+                active.candidate = candidate;
+                active.stableAt = now;
             }
 
-            if (
-                stableSince !== null &&
-                now - stableSince >= SETTLE_TIME
-            ) {
+            if (now - active.stableAt >= SETTLE_TIME) {
 
-                const input = {
-                    question: questionText,
-                    response: responseText,
-                    history: getHistory(question)
-                };
-
-                resetState();
+                const id = active.id;
+                active = null;
 
                 Promise.resolve()
                     .then(() =>
-                        controller.onResponseComplete(
-                            completedId,
-                            input
-                        )
+                        controller.onResponseComplete(id, input)
                     )
                     .catch(() =>
-                        controller.onResponseError(completedId)
+                        controller.onResponseError(id)
                     );
 
                 return;
             }
 
         } else {
-            stableSince = null;
-            candidateText = "";
+
+            active.candidate = null;
+            active.stableAt = null;
         }
 
-        if (now - pendingSince >= EXTRACTION_TIMEOUT) {
+        if (now - active.endedAt >= EXTRACTION_TIMEOUT) {
 
-            resetState();
-            controller.onResponseError(completedId);
-        }
-    }
+            const id = active.id;
+            active = null;
 
-    function monitorStreaming() {
-
-        handleConversationChange(location.pathname);
-
-        const streaming = Boolean(getStopButton());
-
-        if (streaming) {
-
-            if (!responseId) {
-
-                responseId = crypto.randomUUID();
-                wasCancelled = false;
-
-                previousResponse = getLatestResponse();
-                previousText = getText(previousResponse);
-                responseChanged = false;
-
-                controller.onResponseStart(responseId);
-            }
-
-            wasStreaming = true;
-
-            pendingSince = null;
-            stableSince = null;
-            candidateText = "";
-
-            const response = getLatestResponse();
-
-            if (
-                response !== previousResponse ||
-                getText(response) !== previousText
-            ) {
-                responseChanged = true;
-            }
-
-            return;
-        }
-
-        if (wasStreaming && responseId) {
-
-            wasStreaming = false;
-            pendingSince = Date.now();
-        }
-
-        if (
-            responseId &&
-            pendingSince !== null
-        ) {
-            finishResponse();
+            controller.onResponseError(id);
         }
     }
 
-    document.addEventListener(
-        "click",
-        handleClick,
-        true
-    );
+    document.addEventListener("click", handleClick, true);
 
-    const timer = setInterval(
-        monitorStreaming,
-        CHECK_INTERVAL
-    );
+    const timer = setInterval(monitor, CHECK_INTERVAL);
 
     function stopAdapter() {
 
         clearInterval(timer);
 
         document.removeEventListener(
-            "click",
-            handleClick,
-            true
+            "click", handleClick, true
         );
 
-        resetState();
-        excludedElements = new WeakSet();
+        active = null;
+        temporaryRoot = null;
     }
 
-    stopAdapter.getThinkingElements =
-        getThinkingElements;
+    stopAdapter.getThinkingElements = getThinkingElements;
 
     return stopAdapter;
 }
