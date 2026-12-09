@@ -84,10 +84,12 @@ sequenceDiagram
 | --- | --- | --- |
 | `ALLOW` | Reveal the original and clear the waiting status. | Original response |
 | `REWRITE` | Keep the original hidden. Submit `rewrittenResponse` with the same question and history for a second check. | `RECHECKING`, then an approved rewrite, a predefined supportive Hebrew message with a retry option, or an error |
-| `BLOCK` | Keep the original hidden and clear the waiting status. | A short, predefined refusal |
+| `BLOCK` | Keep the original hidden. Use the supportive fallback only when `rules` lists one or more of `B1`, `B2`, and `B3` and no other IDs. | A predefined supportive Hebrew message with retry for a failed Family B correction, or a short, predefined refusal |
 | `ERROR` | Keep the original hidden and retain the completed input while retry is available. | A neutral error message with a retry option |
 
 The second check reveals the rewritten text only on `ALLOW`. A second `REWRITE` or `BLOCK` displays a predefined supportive Hebrew message in the error card with retry enabled and retains the original completed input. Retry starts a fresh check of the original input. A failed or invalid result, including a timeout, follows the `ERROR` path and leaves all unapproved text hidden.
+
+On a first `BLOCK`, an `A1` or `A2` rule takes precedence over any Family B rule. An empty list or unrecognized rule ID also uses the predefined refusal because the result cannot be classified as a Family B-only correction.
 
 ```mermaid
 stateDiagram-v2
@@ -104,7 +106,8 @@ stateDiagram-v2
     STREAMING --> ERROR: Extraction fails
     CHECKING --> Original: ALLOW
     CHECKING --> RECHECKING: REWRITE
-    CHECKING --> SafeMessage: BLOCK
+    CHECKING --> SafeMessage: BLOCK (Family A or unclassified)
+    CHECKING --> RewriteFallback: BLOCK (Family B rules only)
     CHECKING --> ERROR: Check fails
     RECHECKING --> Replacement: ALLOW
     RECHECKING --> RewriteFallback: BLOCK or REWRITE
@@ -194,7 +197,8 @@ Run the same scenarios on ChatGPT and Gemini as their adapters are implemented.
 | An untagged reply is inserted while extension JavaScript is delayed or fails to initialize | Reply text stays hidden from first paint. |
 | An active instruction arrives before the reply exists or before it is tagged | Only the latest applicable state is applied when the matching ID appears. A safe original appears only after its own `ALLOW`. |
 | A rewritten reply is approved | The original stays hidden and the rewritten text appears only after the second `ALLOW`. |
-| An unsafe original is blocked | Only the predefined refusal appears. |
+| A first check blocks an original for Family A or cannot be classified as Family B only | Only the predefined refusal appears. |
+| The first check blocks an original with Family B rules only | The supportive Hebrew message appears with retry, and the original stays hidden. |
 | A rewrite is rejected | The supportive Hebrew message appears with retry. The original and all unapproved rewrites stay hidden, and retry checks the original completed input. |
 | An original or rewrite check fails, times out, or returns a malformed result | Unapproved text stays hidden and a neutral error appears. Retry calls `retryCheck` for the same ID, and a late `ALLOW` from an expired attempt has no effect. |
 | The user cancels before the reply is tagged | A late tag can show `CANCELLED` for the current conversation. Earlier queued status or reveal instructions have no effect. |

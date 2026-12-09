@@ -62,15 +62,16 @@ function createResponseController(dependencies) {
     if (!result || typeof result !== "object" || Array.isArray(result)) return null;
 
     const { action, rules, severity, reason, rewrittenResponse } = result;
+    const ruleIds = Array.isArray(rules) ? Array.from(rules) : null;
     if (!["ALLOW", "BLOCK", "REWRITE", "ERROR"].includes(action) ||
-        !Array.isArray(rules) || !Array.from(rules).every(rule => typeof rule === "string") ||
+        !ruleIds || !ruleIds.every(rule => typeof rule === "string") ||
         !["none", "low", "medium", "high", "unknown"].includes(severity) ||
         typeof reason !== "string" ||
         (rewrittenResponse !== null && typeof rewrittenResponse !== "string")) return null;
 
     if (action === "REWRITE" && !rewrittenResponse?.trim()) return null;
     if (severity === "unknown" && action !== "ERROR") return { error: "incomplete assessment" };
-    return { action, rewrittenResponse };
+    return { action, rules: ruleIds, rewrittenResponse };
   }
 
   async function runCheck(attempt, data) {
@@ -116,6 +117,13 @@ function createResponseController(dependencies) {
     return true;
   }
 
+  function showSupportiveFallback(responseId, response, data) {
+    ui.showStatus(responseId, "ERROR", { canRetry: true, body: supportiveFallback });
+    clearCheckState(response);
+    response.status = "FALLBACK";
+    response.retryInput = data;
+  }
+
   async function checkCompletedResponse(responseId, response, data) {
     const attempt = {};
     delete response.retryInput;
@@ -134,6 +142,10 @@ function createResponseController(dependencies) {
         return;
       }
       if (firstCheck.action === "BLOCK") {
+        if (firstCheck.rules.length > 0 && firstCheck.rules.every(rule => ["B1", "B2", "B3"].includes(rule))) {
+          showSupportiveFallback(responseId, response, data);
+          return;
+        }
         ui.showReplacement(responseId, refusal);
         clearCheckState(response);
         response.status = "BLOCK";
@@ -150,15 +162,13 @@ function createResponseController(dependencies) {
       }));
       if (!canApplyCheck(responseId, response, attempt, secondCheck, data)) return;
 
-      const rewriteApproved = secondCheck.action === "ALLOW";
-      if (rewriteApproved) {
-        ui.showReplacement(responseId, rewrite);
-      } else {
-        ui.showStatus(responseId, "ERROR", { canRetry: true, body: supportiveFallback });
+      if (secondCheck.action !== "ALLOW") {
+        showSupportiveFallback(responseId, response, data);
+        return;
       }
+      ui.showReplacement(responseId, rewrite);
       clearCheckState(response);
-      response.status = rewriteApproved ? "REPLACED" : "FALLBACK";
-      if (!rewriteApproved) response.retryInput = data;
+      response.status = "REPLACED";
     } catch {
       if (!isCurrentAttempt(responseId, response, attempt)) return;
       console.debug("BeSafe safety check", "UI update failed");

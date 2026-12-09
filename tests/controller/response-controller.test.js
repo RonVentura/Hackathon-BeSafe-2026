@@ -244,24 +244,66 @@ test("one current ALLOW reveals the original and duplicate completions never sta
   assert.equal(timerCount(), 0);
 });
 
-test("BLOCK displays only the predefined refusal", async () => {
-  const result = filterResult("BLOCK", { rewrittenResponse: "unapproved replacement" });
-  const { calls, checkedInputs, controller } = setup(async () => result);
+for (const [name, rules] of [
+  ["Family A", ["A1"]],
+  ["mixed Family B and A", ["B1", "A2"]],
+  ["missing rule IDs", []],
+  ["Family B and an unrecognized rule", ["B2", "B4"]]
+]) {
+  test(`first BLOCK with ${name} displays only the predefined refusal`, async () => {
+    const result = filterResult("BLOCK", { rules, severity: "high", rewrittenResponse: "unapproved replacement" });
+    const { calls, checkedInputs, controller } = setup(async () => result);
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+    await controller.retryCheck("reply");
+
+    assert.deepEqual(calls.slice(2), [
+      ["status", "reply", "CHECKING", undefined],
+      ["replacement", "reply", refusal]
+    ]);
+    assert.deepEqual(checkedInputs, [completedInput]);
+  });
+}
+
+for (const rules of [["B1"], ["B2", "B3"]]) {
+  test(`first BLOCK with only ${rules.join(" and ")} offers supportive fallback and retry`, async () => {
+    const results = [
+      filterResult("BLOCK", { rules, severity: "medium", rewrittenResponse: "unapproved replacement" }),
+      filterResult("ALLOW")
+    ];
+    const { calls, checkedInputs, controller } = setup(async () => results.shift());
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+
+    assert.deepEqual(calls.slice(2), [["status", "reply", "CHECKING", undefined], retryableFallback]);
+    assert.deepEqual(checkedInputs, [completedInput]);
+
+    await controller.retryCheck("reply");
+    assert.deepEqual(checkedInputs, [completedInput, completedInput]);
+    assert.deepEqual(calls.slice(-2), [["status", "reply", "CHECKING", undefined], ["original", "reply"]]);
+  });
+}
+
+test("an obsolete Family B BLOCK cannot show the fallback or enable retry", async () => {
+  const result = deferred();
+  const { calls, checkedInputs, controller } = setup(() => result.promise);
   controller.onResponseStart("reply");
-  await controller.onResponseComplete("reply", completedInput);
+  const check = controller.onResponseComplete("reply", completedInput);
+  controller.onConversationChange();
+  const callsAfterNavigation = calls.slice();
+
+  result.resolve(filterResult("BLOCK", { rules: ["B1"], severity: "medium" }));
+  await check;
   await controller.retryCheck("reply");
 
-  assert.deepEqual(calls.slice(2), [
-    ["status", "reply", "CHECKING", undefined],
-    ["replacement", "reply", refusal]
-  ]);
+  assert.deepEqual(calls, callsAfterNavigation);
   assert.deepEqual(checkedInputs, [completedInput]);
 });
 
 const failedChecks = [
   ["ERROR result", async () => filterResult("ERROR", { severity: "unknown", reason: "private reason" }), "filter returned ERROR"],
   ["ALLOW with unknown severity", async () => filterResult("ALLOW", { severity: "unknown" }), "incomplete assessment"],
-  ["BLOCK with unknown severity", async () => filterResult("BLOCK", { severity: "unknown" }), "incomplete assessment"],
+  ["Family B BLOCK with unknown severity", async () => filterResult("BLOCK", { rules: ["B1"], severity: "unknown" }), "incomplete assessment"],
   ["REWRITE with unknown severity", async () => filterResult("REWRITE", { severity: "unknown", rewrittenResponse: rewrite }), "incomplete assessment"],
   ["rejected check", async () => { throw new Error("private filter exception"); }, "filter failed"],
   ["synchronous exception", () => { throw new Error("private filter exception"); }, "filter failed"],
