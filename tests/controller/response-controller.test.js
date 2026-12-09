@@ -333,6 +333,8 @@ const failedChecks = [
   ["ALLOW with a reported rule", async () => filterResult("ALLOW", { rules: ["A1"] }), "contradictory approval"],
   ["ALLOW with a violation severity", async () => filterResult("ALLOW", { severity: "low" }), "contradictory approval"],
   ["ALLOW with a reported rule and violation severity", async () => filterResult("ALLOW", { rules: ["B2"], severity: "medium" }), "contradictory approval"],
+  ["ALLOW with non-null rewrite text", async () => filterResult("ALLOW", { rewrittenResponse: "other text" }), "contradictory approval"],
+  ["ALLOW with an empty rewrite string", async () => filterResult("ALLOW", { rewrittenResponse: "" }), "contradictory approval"],
   ["Family B BLOCK with unknown severity", async () => filterResult("BLOCK", { rules: ["B1"], severity: "unknown" }), "incomplete assessment"],
   ["REWRITE with unknown severity", async () => filterResult("REWRITE", { severity: "unknown", rewrittenResponse: rewrite }), "incomplete assessment"],
   ["rejected check", async () => { throw new Error("private filter exception"); }, "filter failed"],
@@ -463,7 +465,7 @@ test("a rewrite is checked with the original context and displayed only after a 
     ["status", "reply", "RECHECKING", undefined]
   ]);
 
-  second.resolve(filterResult("ALLOW", { rewrittenResponse: "other text" }));
+  second.resolve(filterResult("ALLOW"));
   await check;
   await controller.onResponseComplete("reply", completedInput);
 

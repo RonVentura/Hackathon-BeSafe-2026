@@ -71,7 +71,7 @@ function createResponseController(dependencies) {
 
     if (action === "REWRITE" && !rewrittenResponse?.trim()) return null;
     if (severity === "unknown" && action !== "ERROR") return { error: "incomplete assessment" };
-    if (action === "ALLOW" && (ruleIds.length > 0 || severity !== "none")) {
+    if (action === "ALLOW" && (ruleIds.length > 0 || severity !== "none" || rewrittenResponse !== null)) {
       return { error: "contradictory approval" };
     }
     return { action, rules: ruleIds, rewrittenResponse };

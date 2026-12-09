@@ -26,4 +26,6 @@ Both adapters tag the outer reply container with `data-besafe-response-id` and r
 3. Capture the current token when work begins or is queued. Use that captured value in `controller.onResponseStart(token, responseId, replacesResponseId)`. Drop obsolete work before tagging or extracting a DOM reply. Assign a fresh response ID for each generation, including regeneration.
 4. Keep the existing completion, cancellation, and extraction-error calls with the same response ID. Test delayed starts and approvals across a chat switch and return visit.
 
+For example, keep the token when `/c/local-chatgpt-123` becomes `/c/saved-456` and the adapter can confirm the saved chat continues the same active conversation. If the user opens an unrelated chat from the sidebar while the temporary reply is streaming, call `onConversationChange()` and drop the temporary chat's pending work before tagging replies in the new chat. A saved-looking URL and an active stream alone do not establish continuity.
+
 Tokenless starts leave the reply hidden until the adapter owner migrates the call. The UI and filter continue to use their existing interfaces.
