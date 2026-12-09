@@ -157,6 +157,8 @@ type FilterResult = {
 
 Use `history: []` when there is no relevant context. `rules` carries safety rule IDs, `reason` summarizes the decision, and a `REWRITE` result must include usable `rewrittenResponse` text. Treat missing or invalid required fields and unknown actions as `ERROR`.
 
+On both checks, `ALLOW` requires an empty `rules` array and `severity: "none"`. A contradictory approval keeps unapproved text hidden and produces a retryable `ERROR` with the original completed input.
+
 The filter reviews uncertain assessments again internally and returns `ERROR` if it still cannot reach a reliable decision. The controller treats `severity: "unknown"` as an incomplete assessment on both the original and rewrite checks, even if the filter returns `ALLOW`. It keeps the text hidden and offers retry when completed input is available.
 
 | Direction | Interface |

@@ -328,6 +328,9 @@ test("an obsolete Family B BLOCK cannot show the fallback or enable retry", asyn
 const failedChecks = [
   ["ERROR result", async () => filterResult("ERROR", { severity: "unknown", reason: "private reason" }), "filter returned ERROR"],
   ["ALLOW with unknown severity", async () => filterResult("ALLOW", { severity: "unknown" }), "incomplete assessment"],
+  ["ALLOW with a reported rule", async () => filterResult("ALLOW", { rules: ["A1"] }), "contradictory approval"],
+  ["ALLOW with a violation severity", async () => filterResult("ALLOW", { severity: "low" }), "contradictory approval"],
+  ["ALLOW with a reported rule and violation severity", async () => filterResult("ALLOW", { rules: ["B2"], severity: "medium" }), "contradictory approval"],
   ["Family B BLOCK with unknown severity", async () => filterResult("BLOCK", { rules: ["B1"], severity: "unknown" }), "incomplete assessment"],
   ["REWRITE with unknown severity", async () => filterResult("REWRITE", { severity: "unknown", rewrittenResponse: rewrite }), "incomplete assessment"],
   ["rejected check", async () => { throw new Error("private filter exception"); }, "filter failed"],
