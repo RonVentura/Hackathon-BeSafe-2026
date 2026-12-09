@@ -143,7 +143,9 @@ test("regeneration discards only the superseded response and ignores its late ev
     ["discard", "old"],
     ["hide", "new"],
     ["status", "new", "STREAMING", undefined],
+    ["hide", "other"],
     ["discard", "other"],
+    ["hide", "new"],
     ["discard", "new"]
   ]);
 });
@@ -163,11 +165,62 @@ test("conversation change discards both active and terminal UI and ignores the p
   controller.onResponseStart("next");
 
   assert.deepEqual(calls, [
+    ["hide", "active"],
     ["discard", "active"],
+    ["hide", "cancelled"],
     ["discard", "cancelled"],
     ["hide", "next"],
     ["status", "next", "STREAMING", undefined]
   ]);
+});
+
+test("navigation stops all pending checks before UI cleanup even if discard throws", async () => {
+  const result = deferred();
+  let timersAtFirstCleanup;
+  const { calls, controller, logs, timerCount } = setup(() => result.promise, (type, id) => {
+    if (type === "discard" && id === "first") throw new Error("private discard error");
+    if (type === "hide" && id === "first") timersAtFirstCleanup = timerCount();
+  });
+  controller.onResponseStart("first");
+  controller.onResponseStart("second");
+  const firstCheck = controller.onResponseComplete("first", completedInput);
+  const secondCheck = controller.onResponseComplete("second", completedInput);
+  assert.equal(timerCount(), 2);
+  calls.length = 0;
+
+  controller.onConversationChange();
+  assert.equal(timersAtFirstCleanup, 0);
+  await Promise.all([firstCheck, secondCheck]);
+  result.resolve(filterResult("ALLOW"));
+  await result.promise;
+
+  assert.deepEqual(calls, [
+    ["hide", "first"], ["discard", "first"], ["hide", "second"], ["discard", "second"]
+  ]);
+  assert.deepEqual(logs, [["BeSafe navigation", "UI cleanup incomplete"]]);
+});
+
+test("navigation revokes approvals before discarding UI state for each reply", async () => {
+  const approved = new Set();
+  const approvalsAtDiscard = [];
+  const { controller } = setup(async () => filterResult("ALLOW"), (type, id) => {
+    if (type === "original") approved.add(id);
+    if (type === "hide") approved.delete(id);
+    if (type === "discard") {
+      approvalsAtDiscard.push([id, approved.has(id)]);
+      if (id === "first") throw new Error("discard failed");
+    }
+  });
+  controller.onResponseStart("first");
+  controller.onResponseStart("second");
+  await controller.onResponseComplete("first", completedInput);
+  await controller.onResponseComplete("second", completedInput);
+  assert.deepEqual([...approved], ["first", "second"]);
+
+  controller.onConversationChange();
+
+  assert.deepEqual(approvalsAtDiscard, [["first", false], ["second", false]]);
+  assert.equal(approved.size, 0);
 });
 
 test("one current ALLOW reveals the original and duplicate completions never start another check", async () => {

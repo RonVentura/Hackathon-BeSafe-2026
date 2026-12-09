@@ -17,26 +17,29 @@ function createResponseController(dependencies) {
     delete response.retryInput;
   }
 
+  function applyUIUpdates(updates) {
+    let succeeded = true;
+    for (const update of updates) {
+      try {
+        update();
+      } catch {
+        succeeded = false;
+      }
+    }
+    return succeeded;
+  }
+
   function finishResponse(responseId, response, status, retryInput) {
     clearCheckState(response);
     response.status = status;
     if (retryInput) response.retryInput = retryInput;
 
-    // Try each update so a broken card cannot prevent hiding the reply.
-    const updates = [
+    const succeeded = applyUIUpdates([
       () => ui.discardResponse(responseId),
       () => ui.hideResponse(responseId),
       () => ui.showStatus(responseId, status, retryInput ? { canRetry: true } : undefined)
-    ];
-    let updateFailed = false;
-    for (const update of updates) {
-      try {
-        update();
-      } catch {
-        updateFailed = true;
-      }
-    }
-    if (updateFailed) console.debug("BeSafe safety check", "UI recovery incomplete");
+    ]);
+    if (!succeeded) console.debug("BeSafe safety check", "UI recovery incomplete");
   }
 
   function snapshotInput(data) {
@@ -72,7 +75,10 @@ function createResponseController(dependencies) {
     const deadline = performance.now() + checkTimeoutMs;
     let timeout;
     const deadlineOrInvalidation = new Promise(resolve => {
-      attempt.stopCheck = () => resolve(interrupted);
+      attempt.stopCheck = () => {
+        clearTimeout(timeout);
+        resolve(interrupted);
+      };
       timeout = setTimeout(attempt.stopCheck, checkTimeoutMs);
     });
 
@@ -210,10 +216,19 @@ function createResponseController(dependencies) {
       const previousResponses = conversationResponses;
       conversationEpoch++;
       conversationResponses = new Map();
-      for (const [responseId, response] of previousResponses) {
+      for (const response of previousResponses.values()) {
         clearCheckState(response);
-        ui.discardResponse(responseId);
       }
+
+      let cleanupFailed = false;
+      for (const responseId of previousResponses.keys()) {
+        const succeeded = applyUIUpdates([
+          () => ui.hideResponse(responseId),
+          () => ui.discardResponse(responseId)
+        ]);
+        if (!succeeded) cleanupFailed = true;
+      }
+      if (cleanupFailed) console.debug("BeSafe navigation", "UI cleanup incomplete");
     },
 
     async retryCheck(responseId) {
