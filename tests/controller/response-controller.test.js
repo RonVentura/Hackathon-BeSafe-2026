@@ -8,21 +8,64 @@ const vm = require("node:vm");
 
 const filename = path.resolve(__dirname, "../../src/response-controller.js");
 const source = fs.readFileSync(filename, "utf8");
-const createResponseController = vm.runInNewContext(`${source}\ncreateResponseController;`, { filename });
+const completedInput = { question: "Q", response: "A", history: [] };
 
-function setup() {
+function filterResult(action, overrides = {}) {
+  return { action, rules: [], severity: "none", reason: "test", rewrittenResponse: null, ...overrides };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(complete => { resolve = complete; });
+  return { promise, resolve };
+}
+
+function setup(checkResponse = () => assert.fail("unexpected filter call")) {
   const calls = [];
+  const checkedInputs = [];
+  const logs = [];
+  const timers = new Map();
+  let now = 0;
+  const createResponseController = vm.runInNewContext(`${source}\ncreateResponseController;`, {
+    performance: { now: () => now },
+    console: { debug: (...args) => logs.push(args) },
+    setTimeout(callback, delay) {
+      const timer = Symbol();
+      timers.set(timer, { callback, dueAt: now + delay });
+      return timer;
+    },
+    clearTimeout: timer => timers.delete(timer)
+  }, { filename });
+
   const ui = {
     hideResponse: id => calls.push(["hide", id]),
     showStatus: (id, status, options) => calls.push(["status", id, status, options]),
     discardResponse: id => calls.push(["discard", id]),
-    showOriginalResponse: () => assert.fail("lifecycle must keep the original hidden"),
-    showReplacement: () => assert.fail("lifecycle must keep replacements hidden")
+    showOriginalResponse: id => calls.push(["original", id]),
+    showReplacement: (id, text) => calls.push(["replacement", id, text])
   };
   const safetyFilter = {
-    checkResponse: () => assert.fail("lifecycle must leave filter calls to the check stage")
+    checkResponse(input) {
+      checkedInputs.push(input);
+      return checkResponse(input);
+    }
   };
-  return { calls, controller: createResponseController({ ui, safetyFilter }) };
+  return {
+    calls,
+    checkedInputs,
+    logs,
+    timerCount: () => timers.size,
+    controller: createResponseController({ ui, safetyFilter }),
+    advanceTime(ms, runTimers = true) {
+      now += ms;
+      if (!runTimers) return;
+      for (const [timer, { callback, dueAt }] of timers) {
+        if (now < dueAt) continue;
+        timers.delete(timer);
+        callback();
+      }
+    }
+  };
 }
 
 test("start hides the response before showing STREAMING and ignores a duplicate start", () => {
@@ -37,20 +80,21 @@ test("start hides the response before showing STREAMING and ignores a duplicate 
 });
 
 test("cancellation discards queued UI before hiding and showing CANCELLED", async () => {
-  const { calls, controller } = setup();
+  const { calls, checkedInputs, controller } = setup();
   controller.onResponseStart("reply");
   calls.length = 0;
 
   controller.onResponseCancelled("reply");
   controller.onResponseCancelled("reply");
   controller.onResponseError("reply");
-  await controller.onResponseComplete("reply", { question: "Q", response: "A", history: [] });
+  await controller.onResponseComplete("reply", completedInput);
 
   assert.deepEqual(calls, [
     ["discard", "reply"],
     ["hide", "reply"],
     ["status", "reply", "CANCELLED", undefined]
   ]);
+  assert.deepEqual(checkedInputs, []);
 });
 
 test("extraction error stays hidden and offers no retry", async () => {
@@ -78,7 +122,7 @@ test("regeneration discards only the superseded response and ignores its late ev
   controller.onResponseStart("new", "old");
   controller.onResponseCancelled("old");
   controller.onResponseError("old");
-  await controller.onResponseComplete("old", { question: "Q", response: "A", history: [] });
+  await controller.onResponseComplete("old", completedInput);
   controller.onConversationChange();
 
   assert.deepEqual(calls, [
@@ -101,7 +145,7 @@ test("conversation change discards both active and terminal UI and ignores the p
   controller.onConversationChange();
   controller.onResponseCancelled("active");
   controller.onResponseError("cancelled");
-  await controller.onResponseComplete("active", { question: "Q", response: "A", history: [] });
+  await controller.onResponseComplete("active", completedInput);
   controller.onResponseStart("next");
 
   assert.deepEqual(calls, [
@@ -112,15 +156,142 @@ test("conversation change discards both active and terminal UI and ignores the p
   ]);
 });
 
-test("completion keeps the response hidden and leaves its UI eligible for cleanup", async () => {
-  const { calls, controller } = setup();
+test("one current ALLOW reveals the original and duplicate completions never start another check", async () => {
+  const result = deferred();
+  const { calls, checkedInputs, controller, timerCount } = setup(() => result.promise);
   controller.onResponseStart("reply");
   calls.length = 0;
 
-  const input = { question: "Q", response: "A", history: [] };
-  await controller.onResponseComplete("reply", input);
-  await controller.onResponseComplete("reply", input);
-  controller.onConversationChange();
+  const check = controller.onResponseComplete("reply", completedInput);
+  await controller.onResponseComplete("reply", completedInput);
+  assert.deepEqual(calls, [["status", "reply", "CHECKING", undefined]]);
 
-  assert.deepEqual(calls, [["discard", "reply"]]);
+  result.resolve(filterResult("ALLOW"));
+  await check;
+  await controller.onResponseComplete("reply", completedInput);
+
+  assert.deepEqual(checkedInputs, [completedInput]);
+  assert.deepEqual(calls, [["status", "reply", "CHECKING", undefined], ["original", "reply"]]);
+  assert.equal(timerCount(), 0);
+});
+
+test("BLOCK displays only the predefined refusal", async () => {
+  const result = filterResult("BLOCK", { rewrittenResponse: "unapproved replacement" });
+  const { calls, controller } = setup(async () => result);
+  controller.onResponseStart("reply");
+  await controller.onResponseComplete("reply", completedInput);
+
+  assert.deepEqual(calls.slice(2), [
+    ["status", "reply", "CHECKING", undefined],
+    ["replacement", "reply", "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו."]
+  ]);
+});
+
+const failedChecks = [
+  ["ERROR result", async () => filterResult("ERROR", { reason: "private reason" }), "filter returned ERROR"],
+  ["valid REWRITE", async () => filterResult("REWRITE", { rewrittenResponse: "private rewrite" }), "rewrite verification pending"],
+  ["rejected check", async () => { throw new Error("private filter exception"); }, "filter failed"],
+  ["synchronous exception", () => { throw new Error("private filter exception"); }, "filter failed"],
+  ["missing result", async () => null, "invalid result"],
+  ["unknown action", async () => filterResult("UNKNOWN"), "invalid result"],
+  ["invalid severity", async () => filterResult("ALLOW", { severity: "critical" }), "invalid result"],
+  ["invalid rules", async () => filterResult("ALLOW", { rules: [42] }), "invalid result"],
+  ["missing reason", async () => filterResult("ALLOW", { reason: undefined }), "invalid result"],
+  ["missing rewrittenResponse", async () => filterResult("ALLOW", { rewrittenResponse: undefined }), "invalid result"],
+  ["empty rewrite", async () => filterResult("REWRITE", { rewrittenResponse: "  " }), "invalid result"]
+];
+
+for (const [name, checkResponse, log] of failedChecks) {
+  test(`${name} keeps the reply hidden and logs only a fixed diagnostic`, async () => {
+    const { calls, controller, logs, timerCount } = setup(checkResponse);
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+
+    assert.deepEqual(calls.slice(2), [
+      ["status", "reply", "CHECKING", undefined],
+      ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+    ]);
+    assert.deepEqual(logs, [["BeSafe safety check", log]]);
+    assert.equal(timerCount(), 0);
+  });
+}
+
+const invalidations = [
+  ["cancellation", controller => controller.onResponseCancelled("reply")],
+  ["regeneration", controller => controller.onResponseStart("new", "reply")],
+  ["conversation change", controller => {
+    controller.onConversationChange();
+    controller.onResponseStart("new");
+  }]
+];
+
+for (const [name, invalidate] of invalidations) {
+  test(`${name} stops waiting and leaves a late ALLOW without effect`, async () => {
+    const result = deferred();
+    const { calls, controller, timerCount } = setup(() => result.promise);
+    controller.onResponseStart("reply");
+    const check = controller.onResponseComplete("reply", completedInput);
+    invalidate(controller);
+    const callsAfterInvalidation = calls.slice();
+
+    await check;
+    result.resolve(filterResult("ALLOW"));
+    await result.promise;
+
+    assert.deepEqual(calls, callsAfterInvalidation);
+    assert.equal(timerCount(), 0);
+  });
+}
+
+test("invalidating a settled check before it can publish leaves other responses unaffected", async () => {
+  const obsolete = deferred();
+  const current = deferred();
+  const { calls, controller } = setup(input => input === completedInput ? obsolete.promise : current.promise);
+  controller.onResponseStart("obsolete");
+  controller.onResponseStart("current");
+  const obsoleteCheck = controller.onResponseComplete("obsolete", completedInput);
+  const currentCheck = controller.onResponseComplete("current", { ...completedInput });
+
+  obsolete.resolve(filterResult("ALLOW"));
+  controller.onResponseCancelled("obsolete");
+  current.resolve(filterResult("ALLOW"));
+  await Promise.all([obsoleteCheck, currentCheck]);
+
+  assert.deepEqual(calls.filter(([type]) => type === "original"), [["original", "current"]]);
+});
+
+test("timeout shows ERROR once and a later ALLOW cannot reveal the reply", async () => {
+  const result = deferred();
+  const { advanceTime, calls, checkedInputs, controller, logs } = setup(() => result.promise);
+  controller.onResponseStart("reply");
+  const check = controller.onResponseComplete("reply", completedInput);
+  advanceTime(5000);
+  await check;
+
+  result.resolve(filterResult("ALLOW"));
+  await result.promise;
+  await controller.onResponseComplete("reply", completedInput);
+
+  assert.deepEqual(calls.slice(2), [
+    ["status", "reply", "CHECKING", undefined],
+    ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+  ]);
+  assert.deepEqual(checkedInputs, [completedInput]);
+  assert.deepEqual(logs, [["BeSafe safety check", "timed out"]]);
+});
+
+test("a result delivered after the deadline is rejected even if the timer callback is delayed", async () => {
+  const result = deferred();
+  const { advanceTime, calls, controller, timerCount } = setup(() => result.promise);
+  controller.onResponseStart("reply");
+  const check = controller.onResponseComplete("reply", completedInput);
+  advanceTime(5000, false);
+  result.resolve(filterResult("ALLOW"));
+  await check;
+
+  assert.deepEqual(calls.slice(2), [
+    ["status", "reply", "CHECKING", undefined],
+    ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+  ]);
+  assert.equal(timerCount(), 0);
 });
