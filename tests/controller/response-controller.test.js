@@ -23,7 +23,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setup(checkResponse = () => assert.fail("unexpected filter call")) {
+function setup(checkResponse = () => assert.fail("unexpected filter call"), onUIUpdate = () => {}) {
   const calls = [];
   const checkedInputs = [];
   const logs = [];
@@ -40,12 +40,17 @@ function setup(checkResponse = () => assert.fail("unexpected filter call")) {
     clearTimeout: timer => timers.delete(timer)
   }, { filename });
 
+  function recordUI(...call) {
+    calls.push(call);
+    onUIUpdate(...call);
+  }
+
   const ui = {
-    hideResponse: id => calls.push(["hide", id]),
-    showStatus: (id, status, options) => calls.push(["status", id, status, options && { ...options }]),
-    discardResponse: id => calls.push(["discard", id]),
-    showOriginalResponse: id => calls.push(["original", id]),
-    showReplacement: (id, text) => calls.push(["replacement", id, text])
+    hideResponse: id => recordUI("hide", id),
+    showStatus: (id, status, options) => recordUI("status", id, status, options && { ...options }),
+    discardResponse: id => recordUI("discard", id),
+    showOriginalResponse: id => recordUI("original", id),
+    showReplacement: (id, text) => recordUI("replacement", id, text)
   };
   const safetyFilter = {
     checkResponse(input) {
@@ -651,3 +656,89 @@ for (const stage of ["CHECKING", "RECHECKING"]) {
     assert.deepEqual(calls, [...callsBeforeError, approved]);
   });
 }
+
+for (const stage of ["CHECKING", "RECHECKING"]) {
+  test(`a ${stage} UI exception keeps the reply hidden and allows retry`, async () => {
+    let failStatus = true;
+    const { calls, checkedInputs, controller, logs, timerCount } = setup(async data =>
+      data.response === rewrite || stage === "CHECKING"
+        ? filterResult("ALLOW")
+        : filterResult("REWRITE", { rewrittenResponse: rewrite }), (type, id, status) => {
+      if (type === "status" && status === stage && failStatus) {
+        failStatus = false;
+        throw new Error("private UI exception");
+      }
+    });
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+
+    assert.deepEqual(calls.slice(-3), [["discard", "reply"], ["hide", "reply"], retryableError]);
+    assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
+    assert.deepEqual(checkedInputs, stage === "CHECKING" ? [] : [completedInput]);
+    assert.deepEqual(logs, [["BeSafe safety check", "UI update failed"]]);
+    assert.equal(timerCount(), 0);
+
+    await controller.retryCheck("reply");
+    assert.deepEqual(calls.at(-1), stage === "CHECKING" ? ["original", "reply"] : ["replacement", "reply", rewrite]);
+  });
+}
+
+test("recovery re-hides a partially revealed reply even if cleanup and error display throw", async () => {
+  let visible = false;
+  let failUI = true;
+  const { calls, checkedInputs, controller, timerCount } = setup(async () => filterResult("ALLOW"),
+    (type, id, status) => {
+      if (type === "hide") visible = false;
+      if (type === "original") visible = true;
+      if (failUI && (type === "original" || type === "discard" || (type === "status" && status === "ERROR"))) {
+        throw new Error("private UI exception");
+      }
+    });
+  controller.onResponseStart("reply");
+  await controller.onResponseComplete("reply", completedInput);
+
+  assert.equal(visible, false);
+  assert.deepEqual(calls.slice(-3), [["discard", "reply"], ["hide", "reply"], retryableError]);
+  assert.equal(timerCount(), 0);
+
+  failUI = false;
+  await controller.retryCheck("reply");
+  assert.equal(visible, true);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput]);
+});
+
+test("navigation rejects previously unseen replacements linked to the previous conversation", async () => {
+  const { calls, checkedInputs, controller } = setup(async () => filterResult("ALLOW"));
+  controller.onResponseStart("old");
+  controller.onConversationChange();
+  const callsAfterNavigation = calls.slice();
+
+  controller.onResponseStart("late", "old");
+  controller.onResponseStart("later", "late");
+  controller.onResponseStart("late");
+  await controller.onResponseComplete("late", completedInput);
+  await controller.onResponseComplete("later", completedInput);
+  assert.deepEqual(calls, callsAfterNavigation);
+  assert.deepEqual(checkedInputs, []);
+
+  controller.onResponseStart("current");
+  controller.onResponseStart("current-replacement", "current");
+  await controller.onResponseComplete("current-replacement", completedInput);
+  assert.deepEqual(calls.at(-1), ["original", "current-replacement"]);
+  assert.deepEqual(checkedInputs, [completedInput]);
+});
+
+test("a start from a previous conversation cannot retire a current response", async () => {
+  const { calls, checkedInputs, controller } = setup(async () => filterResult("ALLOW"));
+  controller.onResponseStart("old");
+  controller.onConversationChange();
+  controller.onResponseStart("current");
+  const callsBeforeLateStart = calls.slice();
+
+  controller.onResponseStart("old", "current");
+  assert.deepEqual(calls, callsBeforeLateStart);
+  await controller.onResponseComplete("current", completedInput);
+
+  assert.deepEqual(calls.at(-1), ["original", "current"]);
+  assert.deepEqual(checkedInputs, [completedInput]);
+});

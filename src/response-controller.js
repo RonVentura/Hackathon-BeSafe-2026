@@ -7,7 +7,8 @@ function createResponseController(dependencies) {
   const checkTimeoutMs = 5000;
   const interrupted = Symbol("check interrupted");
   const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
-  const retiredResponseIds = new Set();
+  const responseEpochs = new Map();
+  let conversationEpoch = 0;
   let conversationResponses = new Map();
 
   function clearCheckState(response) {
@@ -21,9 +22,21 @@ function createResponseController(dependencies) {
     response.status = status;
     if (retryInput) response.retryInput = retryInput;
 
-    ui.discardResponse(responseId);
-    ui.hideResponse(responseId);
-    ui.showStatus(responseId, status, retryInput ? { canRetry: true } : undefined);
+    // Try each update so a broken card cannot prevent hiding the reply.
+    const updates = [
+      () => ui.discardResponse(responseId),
+      () => ui.hideResponse(responseId),
+      () => ui.showStatus(responseId, status, retryInput ? { canRetry: true } : undefined)
+    ];
+    let updateFailed = false;
+    for (const update of updates) {
+      try {
+        update();
+      } catch {
+        updateFailed = true;
+      }
+    }
+    if (updateFailed) console.debug("BeSafe safety check", "UI recovery incomplete");
   }
 
   function snapshotInput(data) {
@@ -80,8 +93,12 @@ function createResponseController(dependencies) {
     return decision ?? { error };
   }
 
+  function isCurrentAttempt(responseId, response, attempt) {
+    return conversationResponses.get(responseId) === response && response.attempt === attempt;
+  }
+
   function canApplyCheck(responseId, response, attempt, result, data) {
-    if (conversationResponses.get(responseId) !== response || response.attempt !== attempt) return false;
+    if (!isCurrentAttempt(responseId, response, attempt)) return false;
 
     if (result.error || result.action === "ERROR") {
       console.debug("BeSafe safety check", result.error ?? "filter returned ERROR");
@@ -96,52 +113,67 @@ function createResponseController(dependencies) {
     delete response.retryInput;
     response.attempt = attempt;
     response.status = "CHECKING";
-    ui.showStatus(responseId, "CHECKING");
-    const firstCheck = await runCheck(attempt, data);
-    if (!canApplyCheck(responseId, response, attempt, firstCheck, data)) return;
 
-    if (firstCheck.action === "ALLOW") {
+    try {
+      ui.showStatus(responseId, "CHECKING");
+      const firstCheck = await runCheck(attempt, data);
+      if (!canApplyCheck(responseId, response, attempt, firstCheck, data)) return;
+
+      if (firstCheck.action === "ALLOW") {
+        ui.showOriginalResponse(responseId);
+        clearCheckState(response);
+        response.status = "ALLOW";
+        return;
+      }
+      if (firstCheck.action === "BLOCK") {
+        ui.showReplacement(responseId, refusal);
+        clearCheckState(response);
+        response.status = "BLOCK";
+        return;
+      }
+
+      response.status = "RECHECKING";
+      ui.showStatus(responseId, "RECHECKING");
+      const rewrite = firstCheck.rewrittenResponse;
+      const secondCheck = await runCheck(attempt, Object.freeze({
+        question: data.question,
+        response: rewrite,
+        history: data.history
+      }));
+      if (!canApplyCheck(responseId, response, attempt, secondCheck, data)) return;
+
+      const rewriteApproved = secondCheck.action === "ALLOW";
+      ui.showReplacement(responseId, rewriteApproved ? rewrite : refusal);
       clearCheckState(response);
-      response.status = "ALLOW";
-      ui.showOriginalResponse(responseId);
-      return;
+      response.status = rewriteApproved ? "REPLACED" : "BLOCK";
+    } catch {
+      if (!isCurrentAttempt(responseId, response, attempt)) return;
+      console.debug("BeSafe safety check", "UI update failed");
+      finishResponse(responseId, response, "ERROR", data);
     }
-    if (firstCheck.action === "BLOCK") {
-      clearCheckState(response);
-      response.status = "BLOCK";
-      ui.showReplacement(responseId, refusal);
-      return;
-    }
-
-    response.status = "RECHECKING";
-    ui.showStatus(responseId, "RECHECKING");
-    const rewrite = firstCheck.rewrittenResponse;
-    const secondCheck = await runCheck(attempt, Object.freeze({
-      question: data.question,
-      response: rewrite,
-      history: data.history
-    }));
-    if (!canApplyCheck(responseId, response, attempt, secondCheck, data)) return;
-
-    clearCheckState(response);
-    const rewriteApproved = secondCheck.action === "ALLOW";
-    response.status = rewriteApproved ? "REPLACED" : "BLOCK";
-    ui.showReplacement(responseId, rewriteApproved ? rewrite : refusal);
   }
 
   return {
     onResponseStart(responseId, replacesResponseId) {
       if (conversationResponses.has(responseId) || responseId === replacesResponseId) return;
 
-      // Keep replacement links even if the predecessor's start arrives later.
-      if (replacesResponseId !== undefined) retiredResponseIds.add(replacesResponseId);
+      const knownEpoch = responseEpochs.get(responseId);
+      const predecessorEpoch = responseEpochs.get(replacesResponseId);
+      const eventEpoch = knownEpoch ?? predecessorEpoch ?? conversationEpoch;
+      if (predecessorEpoch !== undefined && predecessorEpoch !== eventEpoch) return;
+
+      // Keep only IDs and their conversation epoch, including out-of-order replacements.
+      responseEpochs.set(responseId, eventEpoch);
+      if (replacesResponseId !== undefined) responseEpochs.set(replacesResponseId, eventEpoch);
+      if (eventEpoch !== conversationEpoch) return;
+
       const superseded = conversationResponses.get(replacesResponseId);
       if (superseded) {
         conversationResponses.delete(replacesResponseId);
         clearCheckState(superseded);
         ui.discardResponse(replacesResponseId);
       }
-      if (retiredResponseIds.has(responseId)) return;
+      if (knownEpoch !== undefined) return;
 
       conversationResponses.set(responseId, { status: "STREAMING" });
       ui.hideResponse(responseId);
@@ -176,9 +208,9 @@ function createResponseController(dependencies) {
 
     onConversationChange() {
       const previousResponses = conversationResponses;
+      conversationEpoch++;
       conversationResponses = new Map();
       for (const [responseId, response] of previousResponses) {
-        retiredResponseIds.add(responseId);
         clearCheckState(response);
         ui.discardResponse(responseId);
       }
