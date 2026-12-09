@@ -255,7 +255,10 @@ test("BLOCK displays only the predefined refusal", async () => {
 });
 
 const failedChecks = [
-  ["ERROR result", async () => filterResult("ERROR", { reason: "private reason" }), "filter returned ERROR"],
+  ["ERROR result", async () => filterResult("ERROR", { severity: "unknown", reason: "private reason" }), "filter returned ERROR"],
+  ["ALLOW with unknown severity", async () => filterResult("ALLOW", { severity: "unknown" }), "incomplete assessment"],
+  ["BLOCK with unknown severity", async () => filterResult("BLOCK", { severity: "unknown" }), "incomplete assessment"],
+  ["REWRITE with unknown severity", async () => filterResult("REWRITE", { severity: "unknown", rewrittenResponse: rewrite }), "incomplete assessment"],
   ["rejected check", async () => { throw new Error("private filter exception"); }, "filter failed"],
   ["synchronous exception", () => { throw new Error("private filter exception"); }, "filter failed"],
   ["missing result", async () => null, "invalid result"],
@@ -505,6 +508,25 @@ test("retry uses the completed input under the same ID and ignores double-clicks
   ]);
   assert.deepEqual(checkedInputs, [completedInput, completedInput]);
   assert.equal(timerCount(), 0);
+});
+
+test("an uncertain ALLOW stays retryable until a complete assessment approves the reply", async () => {
+  const uncertain = filterResult("ALLOW", { severity: "unknown" });
+  const results = [uncertain, uncertain, filterResult("ALLOW")];
+  const { calls, checkedInputs, controller } = setup(async () => results.shift());
+  controller.onResponseStart("reply");
+  await controller.onResponseComplete("reply", completedInput);
+  assert.deepEqual(calls.at(-1), retryableError);
+  assert.equal(checkedInputs.length, 1);
+
+  await controller.retryCheck("reply");
+  assert.deepEqual(calls.at(-1), retryableError);
+  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
+  assert.equal(checkedInputs.length, 2);
+
+  await controller.retryCheck("reply");
+  assert.deepEqual(calls.at(-1), ["original", "reply"]);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput, completedInput]);
 });
 
 test("repeated failure remains retryable and a rewrite failure retries from the original input", async () => {

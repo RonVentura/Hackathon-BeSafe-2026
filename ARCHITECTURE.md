@@ -152,6 +152,8 @@ type FilterResult = {
 
 Use `history: []` when there is no relevant context. `rules` carries safety rule IDs, `reason` summarizes the decision, and a `REWRITE` result must include usable `rewrittenResponse` text. Treat missing or invalid required fields and unknown actions as `ERROR`.
 
+The filter reviews uncertain assessments again internally and returns `ERROR` if it still cannot reach a reliable decision. The controller treats `severity: "unknown"` as an incomplete assessment on both the original and rewrite checks, even if the filter returns `ALLOW`. It keeps the text hidden and offers retry when completed input is available.
+
 | Direction | Interface |
 | --- | --- |
 | Adapter → controller | `onResponseStart(responseId: ResponseId, replacesResponseId?: ResponseId): void` |

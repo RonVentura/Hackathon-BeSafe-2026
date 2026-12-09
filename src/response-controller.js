@@ -68,6 +68,7 @@ function createResponseController(dependencies) {
         (rewrittenResponse !== null && typeof rewrittenResponse !== "string")) return null;
 
     if (action === "REWRITE" && !rewrittenResponse?.trim()) return null;
+    if (severity === "unknown" && action !== "ERROR") return { error: "incomplete assessment" };
     return { action, rewrittenResponse };
   }
 
