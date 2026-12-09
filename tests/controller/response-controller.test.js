@@ -49,7 +49,7 @@ function setup(checkResponse = () => assert.fail("unexpected filter call")) {
   };
   const safetyFilter = {
     checkResponse(input) {
-      checkedInputs.push(input);
+      checkedInputs.push(structuredClone(input));
       return checkResponse(input);
     }
   };
@@ -72,7 +72,7 @@ function setup(checkResponse = () => assert.fail("unexpected filter call")) {
 }
 
 function setupRewrite(checkRewrite) {
-  return setup(input => input === completedInput
+  return setup(input => input.response === completedInput.response
     ? Promise.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }))
     : checkRewrite(input));
 }
@@ -254,11 +254,11 @@ for (const [name, invalidate] of invalidations) {
 test("invalidating a settled check before it can publish leaves other responses unaffected", async () => {
   const obsolete = deferred();
   const current = deferred();
-  const { calls, controller } = setup(input => input === completedInput ? obsolete.promise : current.promise);
+  const { calls, controller } = setup(input => input.response === completedInput.response ? obsolete.promise : current.promise);
   controller.onResponseStart("obsolete");
   controller.onResponseStart("current");
   const obsoleteCheck = controller.onResponseComplete("obsolete", completedInput);
-  const currentCheck = controller.onResponseComplete("current", { ...completedInput });
+  const currentCheck = controller.onResponseComplete("current", { ...completedInput, response: "Other response" });
 
   obsolete.resolve(filterResult("ALLOW"));
   controller.onResponseCancelled("obsolete");
@@ -316,12 +316,11 @@ test("a rewrite is checked with the original context and displayed only after a 
   const secondInput = await secondStarted.promise;
   await controller.onResponseComplete("reply", completedInput);
 
-  assert.deepEqual({ ...secondInput }, {
+  assert.deepEqual(structuredClone(secondInput), {
     question: completedInput.question,
     response: rewrite,
     history: completedInput.history
   });
-  assert.equal(secondInput.history, completedInput.history);
   assert.deepEqual(calls.slice(2), [
     ["status", "reply", "CHECKING", undefined],
     ["status", "reply", "RECHECKING", undefined]
@@ -332,7 +331,7 @@ test("a rewrite is checked with the original context and displayed only after a 
   await controller.onResponseComplete("reply", completedInput);
 
   assert.deepEqual(calls.slice(4), [["replacement", "reply", rewrite]]);
-  assert.deepEqual(checkedInputs, [completedInput, secondInput]);
+  assert.deepEqual(checkedInputs, [completedInput, structuredClone(secondInput)]);
   assert.equal(timerCount(), 0);
 });
 
@@ -399,7 +398,7 @@ test("the rewrite check gets its own deadline and rejects an ALLOW after it expi
   const secondStarted = deferred();
   const second = deferred();
   const { advanceTime, calls, controller, logs, timerCount } = setup(input => {
-    if (input === completedInput) return first.promise;
+    if (input.response === completedInput.response) return first.promise;
     secondStarted.resolve();
     return second.promise;
   });
@@ -429,10 +428,7 @@ test("the rewrite check gets its own deadline and rejects an ALLOW after it expi
 test("retry uses the completed input under the same ID and ignores double-clicks", async () => {
   const retryResult = deferred();
   const results = [filterResult("ERROR"), retryResult.promise];
-  const { calls, checkedInputs, controller, timerCount } = setup(input => {
-    assert.equal(input, completedInput);
-    return results.shift();
-  });
+  const { calls, checkedInputs, controller, timerCount } = setup(() => results.shift());
   controller.onResponseStart("reply");
   await controller.onResponseComplete("reply", completedInput);
   assert.deepEqual(calls.at(-1), retryableError);
@@ -474,7 +470,7 @@ test("repeated failure remains retryable and a rewrite failure retries from the 
     ["replacement", "reply", rewrite]
   ]);
   assert.deepEqual(checkedInputs.map(input => input.response), ["A", "A", rewrite, "A", rewrite]);
-  assert.equal(checkedInputs[3], completedInput);
+  assert.deepEqual(checkedInputs[3], completedInput);
 });
 
 test("retry rejects the expired attempt's ALLOW while a fresh check is pending", async () => {
@@ -548,3 +544,110 @@ test("unknown, streaming, and incomplete responses cannot be retried", async () 
     ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
   ]);
 });
+
+for (const [name, retire] of [
+  ["regeneration", controller => controller.onResponseStart("new", "old")],
+  ["navigation", controller => controller.onConversationChange()]
+]) {
+  test(`a delayed start cannot revive an ID retired by ${name}`, async () => {
+    const { calls, checkedInputs, controller } = setup(async () => filterResult("ALLOW"));
+    controller.onResponseStart("old");
+    retire(controller);
+    const callsAfterRetirement = calls.slice();
+
+    controller.onResponseStart("old");
+    await controller.onResponseComplete("old", completedInput);
+
+    assert.deepEqual(checkedInputs, []);
+    assert.deepEqual(calls, callsAfterRetirement);
+  });
+}
+
+test("an early replacement retires its predecessor even before the predecessor starts", async () => {
+  const { calls, checkedInputs, controller } = setup(async () => filterResult("ALLOW"));
+  controller.onResponseStart("new", "middle");
+  const callsBeforeDelayedStarts = calls.slice();
+  controller.onResponseStart("middle", "old");
+  controller.onResponseStart("old");
+  await controller.onResponseComplete("old", completedInput);
+  await controller.onResponseComplete("middle", completedInput);
+
+  assert.deepEqual(checkedInputs, []);
+  assert.deepEqual(calls, callsBeforeDelayedStarts);
+});
+
+test("completion snapshots only contract fields before the caller can mutate them", async () => {
+  const input = {
+    ...structuredClone(completedInput),
+    extra: "unused",
+    history: [{ ...completedInput.history[0], extra: "unused" }]
+  };
+  const result = deferred();
+  let received;
+  const { calls, checkedInputs, controller } = setup(async data => {
+    received = data;
+    await result.promise;
+    return filterResult(data.response === completedInput.response ? "BLOCK" : "ALLOW");
+  });
+  controller.onResponseStart("reply");
+  const check = controller.onResponseComplete("reply", input);
+  input.question = "Different question";
+  input.response = "Different reply";
+  input.history[0].role = "assistant";
+  input.history[0].content = "Different history";
+  input.history.push({ role: "user", content: "New history" });
+  result.resolve();
+  await check;
+
+  assert.deepEqual(checkedInputs, [completedInput]);
+  assert.deepEqual(structuredClone(received), completedInput);
+  assert.deepEqual(calls.at(-1), ["replacement", "reply", refusal]);
+});
+
+test("filter mutation cannot change the checked text, rewrite context, or retried input", async () => {
+  const results = [
+    filterResult("REWRITE", { rewrittenResponse: rewrite }),
+    filterResult("ERROR"),
+    filterResult("BLOCK")
+  ];
+  const { calls, checkedInputs, controller } = setup(async data => {
+    Reflect.set(data, "question", "Changed question");
+    Reflect.set(data, "response", "Changed reply");
+    Reflect.set(data.history[0], "content", "Changed history");
+    Reflect.set(data.history, "length", 0);
+    return data.response === "Changed reply" ? filterResult("ALLOW") : results.shift();
+  });
+  const input = structuredClone(completedInput);
+  controller.onResponseStart("reply");
+  await controller.onResponseComplete("reply", input);
+  assert.deepEqual(calls.at(-1), retryableError);
+
+  input.response = "Caller changed reply after failure";
+  input.history[0].content = "Caller changed history after failure";
+  await controller.retryCheck("reply");
+  assert.deepEqual(checkedInputs, [completedInput, { ...completedInput, response: rewrite }, completedInput]);
+  assert.deepEqual(calls.at(-1), ["replacement", "reply", refusal]);
+});
+
+for (const stage of ["CHECKING", "RECHECKING"]) {
+  test(`a late extraction error leaves a current ${stage} result eligible`, async () => {
+    const started = deferred();
+    const result = deferred();
+    const checkResponse = () => {
+      started.resolve();
+      return result.promise;
+    };
+    const { calls, controller } = stage === "CHECKING" ? setup(checkResponse) : setupRewrite(checkResponse);
+    controller.onResponseStart("reply");
+    const check = controller.onResponseComplete("reply", completedInput);
+    await started.promise;
+    const callsBeforeError = calls.slice();
+
+    controller.onResponseError("reply");
+    result.resolve(filterResult("ALLOW"));
+    await check;
+
+    const approved = stage === "CHECKING" ? ["original", "reply"] : ["replacement", "reply", rewrite];
+    assert.deepEqual(calls, [...callsBeforeError, approved]);
+  });
+}

@@ -7,6 +7,7 @@ function createResponseController(dependencies) {
   const checkTimeoutMs = 5000;
   const interrupted = Symbol("check interrupted");
   const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
+  const retiredResponseIds = new Set();
   let conversationResponses = new Map();
 
   function clearCheckState(response) {
@@ -25,12 +26,19 @@ function createResponseController(dependencies) {
     ui.showStatus(responseId, status, retryInput ? { canRetry: true } : undefined);
   }
 
-  function isCompletedInput(data) {
-    return typeof data?.question === "string" &&
-      typeof data.response === "string" && data.response.trim().length > 0 &&
-      Array.isArray(data.history) && Array.from(data.history).every(message =>
-        (message?.role === "user" || message?.role === "assistant") &&
-        typeof message.content === "string");
+  function snapshotInput(data) {
+    const { question, response, history } = data ?? {};
+    if (typeof question !== "string" || typeof response !== "string" ||
+        !response.trim() || !Array.isArray(history)) return null;
+
+    const messages = [];
+    for (const message of history) {
+      const { role, content } = message ?? {};
+      if ((role !== "user" && role !== "assistant") || typeof content !== "string") return null;
+      messages.push(Object.freeze({ role, content }));
+    }
+
+    return Object.freeze({ question, response, history: Object.freeze(messages) });
   }
 
   function validateResult(result) {
@@ -108,11 +116,11 @@ function createResponseController(dependencies) {
     response.status = "RECHECKING";
     ui.showStatus(responseId, "RECHECKING");
     const rewrite = firstCheck.rewrittenResponse;
-    const secondCheck = await runCheck(attempt, {
+    const secondCheck = await runCheck(attempt, Object.freeze({
       question: data.question,
       response: rewrite,
       history: data.history
-    });
+    }));
     if (!canApplyCheck(responseId, response, attempt, secondCheck, data)) return;
 
     clearCheckState(response);
@@ -125,12 +133,15 @@ function createResponseController(dependencies) {
     onResponseStart(responseId, replacesResponseId) {
       if (conversationResponses.has(responseId) || responseId === replacesResponseId) return;
 
+      // Keep replacement links even if the predecessor's start arrives later.
+      if (replacesResponseId !== undefined) retiredResponseIds.add(replacesResponseId);
       const superseded = conversationResponses.get(replacesResponseId);
       if (superseded) {
         conversationResponses.delete(replacesResponseId);
         clearCheckState(superseded);
         ui.discardResponse(replacesResponseId);
       }
+      if (retiredResponseIds.has(responseId)) return;
 
       conversationResponses.set(responseId, { status: "STREAMING" });
       ui.hideResponse(responseId);
@@ -141,11 +152,12 @@ function createResponseController(dependencies) {
       const response = conversationResponses.get(responseId);
       if (response?.status !== "STREAMING") return;
 
-      if (!isCompletedInput(data)) {
+      const input = snapshotInput(data);
+      if (!input) {
         finishResponse(responseId, response, "ERROR");
         return;
       }
-      await checkCompletedResponse(responseId, response, data);
+      await checkCompletedResponse(responseId, response, input);
     },
 
     onResponseCancelled(responseId) {
@@ -157,7 +169,7 @@ function createResponseController(dependencies) {
 
     onResponseError(responseId) {
       const response = conversationResponses.get(responseId);
-      if (response?.status === "STREAMING" || response?.attempt) {
+      if (response?.status === "STREAMING") {
         finishResponse(responseId, response, "ERROR");
       }
     },
@@ -166,6 +178,7 @@ function createResponseController(dependencies) {
       const previousResponses = conversationResponses;
       conversationResponses = new Map();
       for (const [responseId, response] of previousResponses) {
+        retiredResponseIds.add(responseId);
         clearCheckState(response);
         ui.discardResponse(responseId);
       }
