@@ -1,4 +1,5 @@
-﻿// ChatGPT Adapter
+﻿
+// ChatGPT Adapter
 
 function startChatGPTAdapter(controller) {
 
@@ -193,9 +194,29 @@ function startChatGPTAdapter(controller) {
 
         if (!latest) return [];
 
-        return Array.from(latest.querySelectorAll(
+        const activities = latest.querySelectorAll(
             '[data-spacing="activity"]'
-        ));
+        );
+
+        const elements = [];
+
+        for (const activity of activities) {
+
+            for (const child of activity.children) {
+
+                const containsMessage =
+                    child.matches(USER_SELECTOR) ||
+                    child.matches(ASSISTANT_SELECTOR) ||
+                    child.querySelector(USER_SELECTOR) ||
+                    child.querySelector(ASSISTANT_SELECTOR);
+
+                if (!containsMessage) {
+                    elements.push(child);
+                }
+            }
+        }
+
+        return elements;
     }
 
     function isCancelled() {
