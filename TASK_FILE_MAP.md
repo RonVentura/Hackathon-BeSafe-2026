@@ -18,3 +18,12 @@ The manifest currently targets ChatGPT. The table maps the work needed to run th
 | Extract ChatGPT Messages & Detect Streaming | [ChatGPT adapter](src/adapters/chatgpt-adapter.js) | Identify the outer reply container, bind the extracted text to its generation, and follow the shared tagging and lifecycle rules below. |
 
 Both adapters tag the outer reply container with `data-besafe-response-id` and report streaming, completion, cancellation, and conversation changes. On regeneration, they clear the separate `data-besafe-approved` state before the new reply can paint, assign a fresh ID, and report which generation it replaces. The response view sets approval only when the controller instructs it to reveal the original. See the [reply identity and visibility contract](ARCHITECTURE.md#reply-identity-and-visibility).
+
+## Adapter migration
+
+1. Accept the initial conversation token as the second argument to `startChatGPTAdapter(controller, initialToken)` or `startGeminiAdapter(controller, initialToken)`.
+2. On a real chat switch, refresh the adapter's current token with `controller.onConversationChange()` before scheduling work for the new chat. A return visit always gets a fresh token. Keep the existing token when a temporary ChatGPT route becomes a saved route for the same conversation.
+3. Capture the current token when work begins or is queued. Use that captured value in `controller.onResponseStart(token, responseId, replacesResponseId)`. Drop obsolete work before tagging or extracting a DOM reply. Assign a fresh response ID for each generation, including regeneration.
+4. Keep the existing completion, cancellation, and extraction-error calls with the same response ID. Test delayed starts and approvals across a chat switch and return visit.
+
+Tokenless starts leave the reply hidden until the adapter owner migrates the call. The UI and filter continue to use their existing interfaces.

@@ -26,7 +26,8 @@
       }
     });
     controller = createResponseController({ ui, safetyFilter: mockSafetyFilter });
-    startAdapter(controller);
+    const initialConversationToken = controller.onConversationChange();
+    startAdapter(controller, initialConversationToken);
   } catch {
     controller?.onConversationChange();
     console.debug("BeSafe startup", "initialization failed");

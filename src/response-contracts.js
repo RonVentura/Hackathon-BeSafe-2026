@@ -12,6 +12,7 @@ const BESAFE_RESPONSE_ID_ATTRIBUTE = "data-besafe-response-id";
 const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
 
 /** @typedef {string} ResponseId */
+/** @typedef {symbol} ConversationToken Opaque identity for one visit to a conversation. */
 /** @typedef {"STREAMING" | "CHECKING" | "RECHECKING" | "ERROR" | "CANCELLED"} Status */
 /** @typedef {"ALLOW" | "REWRITE" | "BLOCK" | "ERROR"} FilterAction */
 /** @typedef {"none" | "low" | "medium" | "high" | "unknown"} FilterSeverity */
@@ -46,10 +47,10 @@ const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
  * after clearing the earlier UI state.
  *
  * @typedef {object} ResponseController
- * @property {(responseId: ResponseId, replacesResponseId?: ResponseId) => void} onResponseStart May arrive before the reply element. On regeneration, identifies the superseded response.
+ * @property {(token: ConversationToken, responseId: ResponseId, replacesResponseId?: ResponseId) => void} onResponseStart Uses the token captured when work began. May arrive before the reply element. On regeneration, identifies the superseded response.
  * @property {(responseId: ResponseId, data: FilterInput) => Promise<void>} onResponseComplete
  * @property {(responseId: ResponseId) => void} onResponseCancelled
- * @property {() => void} onConversationChange
+ * @property {() => ConversationToken} onConversationChange Invalidates previous work and issues a fresh token at startup and each real conversation change.
  * @property {(responseId: ResponseId) => void} onResponseError
  * @property {(responseId: ResponseId) => Promise<void>} retryCheck Starts a fresh check attempt for a current response with completed input.
  */

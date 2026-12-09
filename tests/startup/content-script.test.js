@@ -40,13 +40,17 @@ function setup(hostname, overrides = {}) {
   const logs = [];
   const ui = {};
   const mockSafetyFilter = { checkResponse() {} };
+  const tokens = [];
   const controller = {
     retryCheck(id) {
       events.push(["retry", id]);
       return Promise.resolve();
     },
     onConversationChange() {
+      const token = Symbol();
+      tokens.push(token);
       events.push(["invalidate"]);
+      return token;
     }
   };
   let retry;
@@ -63,11 +67,11 @@ function setup(hostname, overrides = {}) {
       events.push(["controller", dependencies.ui, dependencies.safetyFilter]);
       return controller;
     },
-    startChatGPTAdapter(callbacks) {
-      events.push(["chatgpt", callbacks]);
+    startChatGPTAdapter(callbacks, token) {
+      events.push(["chatgpt", callbacks, token]);
     },
-    startGeminiAdapter(callbacks) {
-      events.push(["gemini", callbacks]);
+    startGeminiAdapter(callbacks, token) {
+      events.push(["gemini", callbacks, token]);
     }
   };
   for (const [name, value] of Object.entries(overrides)) {
@@ -75,18 +79,21 @@ function setup(hostname, overrides = {}) {
     else context[name] = value;
   }
   vm.runInNewContext(startup, context, { filename: entryPoint });
-  return { events, logs, ui, mockSafetyFilter, controller, retry };
+  return { events, logs, ui, mockSafetyFilter, controller, retry, tokens };
 }
 
 for (const [hostname, platform, adapter] of platforms) {
-  test(`startup wires only the ${platform} adapter and passes retries to the controller`, async () => {
+  test(`startup passes the initial token to the ${platform} adapter and routes retries`, async () => {
     const otherAdapter = platforms.find(([otherHost]) => otherHost !== hostname)[2];
-    const { events, logs, ui, mockSafetyFilter, controller, retry } = setup(hostname, { [otherAdapter]: undefined });
+    const { events, logs, ui, mockSafetyFilter, controller, retry, tokens } = setup(hostname, { [otherAdapter]: undefined });
     await retry("synthetic-response");
 
     assert.deepEqual(events, [
-      ["view"], ["controller", ui, mockSafetyFilter], [platform, controller], ["retry", "synthetic-response"]
+      ["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], [platform, controller, tokens[0]],
+      ["retry", "synthetic-response"]
     ]);
+    assert.equal(tokens.length, 1);
+    assert.equal(typeof tokens[0], "symbol");
     assert.deepEqual(logs, []);
   });
   test(`startup leaves protection in place when the ${platform} adapter is unavailable`, () => {
@@ -116,9 +123,11 @@ test("startup ignores unregistered hosts", () => {
 });
 
 test("startup invalidates pending work if adapter initialization throws", () => {
-  const { events, logs, ui, mockSafetyFilter } = setup("chatgpt.com", {
+  const { events, logs, ui, mockSafetyFilter, tokens } = setup("chatgpt.com", {
     startChatGPTAdapter() { throw new Error("private startup exception"); }
   });
-  assert.deepEqual(events, [["view"], ["controller", ui, mockSafetyFilter], ["invalidate"]]);
+  assert.deepEqual(events, [["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], ["invalidate"]]);
+  assert.equal(tokens.length, 2);
+  assert.notEqual(tokens[1], tokens[0]);
   assert.deepEqual(logs, [["BeSafe startup", "initialization failed"]]);
 });

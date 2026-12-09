@@ -8,8 +8,8 @@ function createResponseController(dependencies) {
   const interrupted = Symbol("check interrupted");
   const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
   const supportiveFallback = "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.";
-  const responseEpochs = new Map();
-  let conversationEpoch = 0;
+  const responseConversations = new Map();
+  let conversationToken;
   let conversationResponses = new Map();
 
   function clearCheckState(response) {
@@ -184,18 +184,21 @@ function createResponseController(dependencies) {
   }
 
   return {
-    onResponseStart(responseId, replacesResponseId) {
+    onResponseStart(token, responseId, replacesResponseId) {
+      if (typeof token !== "symbol" || token !== conversationToken) return;
+      if (typeof responseId !== "string" ||
+          (replacesResponseId !== undefined && typeof replacesResponseId !== "string")) return;
       if (conversationResponses.has(responseId) || responseId === replacesResponseId) return;
 
-      const knownEpoch = responseEpochs.get(responseId);
-      const predecessorEpoch = responseEpochs.get(replacesResponseId);
-      const eventEpoch = knownEpoch ?? predecessorEpoch ?? conversationEpoch;
-      if (predecessorEpoch !== undefined && predecessorEpoch !== eventEpoch) return;
+      const knownToken = responseConversations.get(responseId);
+      const predecessorToken = responseConversations.get(replacesResponseId);
+      const responseToken = knownToken ?? predecessorToken ?? token;
+      if (predecessorToken !== undefined && predecessorToken !== responseToken) return;
 
-      // Keep only IDs and their conversation epoch, including out-of-order replacements.
-      responseEpochs.set(responseId, eventEpoch);
-      if (replacesResponseId !== undefined) responseEpochs.set(replacesResponseId, eventEpoch);
-      if (eventEpoch !== conversationEpoch) return;
+      // Keep replacement lineage for response IDs whose start arrives out of order.
+      responseConversations.set(responseId, responseToken);
+      if (replacesResponseId !== undefined) responseConversations.set(replacesResponseId, responseToken);
+      if (responseToken !== token) return;
 
       const superseded = conversationResponses.get(replacesResponseId);
       if (superseded) {
@@ -203,7 +206,7 @@ function createResponseController(dependencies) {
         clearCheckState(superseded);
         ui.discardResponse(replacesResponseId);
       }
-      if (knownEpoch !== undefined) return;
+      if (knownToken !== undefined) return;
 
       conversationResponses.set(responseId, { status: "STREAMING" });
       ui.hideResponse(responseId);
@@ -238,7 +241,8 @@ function createResponseController(dependencies) {
 
     onConversationChange() {
       const previousResponses = conversationResponses;
-      conversationEpoch++;
+      const nextToken = Symbol();
+      conversationToken = nextToken;
       conversationResponses = new Map();
       for (const response of previousResponses.values()) {
         clearCheckState(response);
@@ -253,6 +257,7 @@ function createResponseController(dependencies) {
         if (!succeeded) cleanupFailed = true;
       }
       if (cleanupFailed) console.debug("BeSafe navigation", "UI cleanup incomplete");
+      return nextToken;
     },
 
     async retryCheck(responseId) {

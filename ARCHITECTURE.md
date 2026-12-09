@@ -40,7 +40,7 @@ flowchart TB
 
 ## From streaming to a safety decision
 
-Protection is active before the chat page can paint a new reply. The adapter emits `onResponseStart` for the new `responseId`, which can precede the reply element. On completion, it sends the final response from that same generation, the question, and the minimum relevant history to the controller.
+Protection is active before the chat page can paint a new reply. The adapter emits `onResponseStart` with the conversation token captured when work began and the new `responseId`. The event can precede the reply element. On completion, the adapter sends the final response from that same generation, the question, and the minimum relevant history to the controller.
 
 ```mermaid
 sequenceDiagram
@@ -55,7 +55,7 @@ sequenceDiagram
 
     User->>Page: Submit question
     Page-->>Adapter: New reply begins
-    Adapter->>Controller: onResponseStart(responseId)
+    Adapter->>Controller: onResponseStart(token, responseId)
     Controller->>UI: hideResponse and show STREAMING
     Note over Page,UI: The reply streams while the original stays hidden.
     Page-->>Adapter: Reply completes
@@ -122,12 +122,14 @@ stateDiagram-v2
 
 ## Response tracking and failure handling
 
-The controller sets a deadline for each check and applies its result only while the response, conversation, and check attempt are current. Each new response or regeneration receives a fresh `responseId`. A retry keeps that ID and starts a new check attempt. The UI presents user-friendly status text without including any unapproved content.
+The controller sets a deadline for each check and applies its result only while the response, conversation, and check attempt are current. Each new response or regeneration receives a globally fresh `responseId` within the lifetime of the content script. A retry keeps that ID and starts a new check attempt. The UI presents user-friendly status text without including any unapproved content.
+
+The controller issues an opaque conversation token at startup and on every real conversation change, including a return visit to the same chat. It rejects starts with a missing or stale token before it records a response ID, processes replacement lineage, or updates the UI. Completion, cancellation, and extraction errors still refer to IDs already registered in the current conversation. Tokens depend on the adapter detecting navigation and binding work to the correct conversation before emitting an event.
 
 | Event | Expected behavior |
 | --- | --- |
 | Generation cancelled | Invalidate the check and older UI instructions for that ID. Keep the partial reply hidden and show `CANCELLED` if the matching element is or becomes available in the current conversation. |
-| Conversation switched | Invalidate the previous conversation's checks and UI instructions, clear queued updates and obsolete cards, and release held check data. |
+| Conversation switched | Issue a fresh token, invalidate the previous conversation's checks and UI instructions, clear queued updates and obsolete cards, and release held check data. |
 | Response regenerated | Invalidate the superseded generation's checks and UI instructions. Clear approval before reused containers can display new text, then begin under a fresh `responseId`. |
 | Extraction failed | Show a neutral error and keep the response hidden. A filter retry requires completed input. |
 | Filter timed out, failed, or returned an invalid result | Enter `ERROR` and keep the original hidden. Validate required result fields, and discard any late result from the expired attempt. |
@@ -138,6 +140,7 @@ These type declarations describe the intended module boundaries for both platfor
 
 ```ts
 type ResponseId = string;
+type ConversationToken = symbol;
 type Status = "STREAMING" | "CHECKING" | "RECHECKING" | "ERROR" | "CANCELLED";
 
 type FilterInput = {
@@ -163,10 +166,10 @@ The filter reviews uncertain assessments again internally and returns `ERROR` if
 
 | Direction | Interface |
 | --- | --- |
-| Adapter → controller | `onResponseStart(responseId: ResponseId, replacesResponseId?: ResponseId): void` |
+| Adapter → controller | `onResponseStart(token: ConversationToken, responseId: ResponseId, replacesResponseId?: ResponseId): void` |
 | Adapter → controller | `onResponseComplete(responseId: ResponseId, data: FilterInput): Promise<void>` |
 | Adapter → controller | `onResponseCancelled(responseId: ResponseId): void` |
-| Adapter → controller | `onConversationChange(): void` |
+| Adapter → controller | `onConversationChange(): ConversationToken` |
 | Adapter → controller | `onResponseError(responseId: ResponseId): void` |
 | Controller → filter | `checkResponse(data: FilterInput): Promise<FilterResult>` |
 | Controller → UI | `hideResponse(responseId: ResponseId): void` |
@@ -183,6 +186,8 @@ The filter reviews uncertain assessments again internally and returns `ERROR` if
 ## Startup and data handling
 
 Declare `src/ui/response-protection.css` as manifest content-script CSS for ChatGPT and Gemini so it applies before the page can paint replies, independently of JavaScript startup. Load the shared UI, filter, controller, and matching adapter before the shared entry point starts processing. The protection CSS keeps unapproved replies hidden if initialization fails. A future filter can replace the local mock through the same `checkResponse` contract.
+
+The entry point gets the initial token from `controller.onConversationChange()` and passes it as the second argument to `startChatGPTAdapter(controller, initialToken)` or `startGeminiAdapter(controller, initialToken)`. Adapters follow the [migration instructions](TASK_FILE_MAP.md#adapter-migration) to capture and refresh tokens.
 
 - Pass only the content needed for the current check. The mock filter keeps processing local to the browser.
 - Hold conversation text in memory while checking or offering a retry. Release it when it is no longer needed, including after cancellation or navigation.
@@ -207,5 +212,6 @@ Run the same scenarios on ChatGPT and Gemini as their adapters are implemented.
 | The user cancels before the reply is tagged | A late tag can show `CANCELLED` for the current conversation. Earlier queued status or reveal instructions have no effect. |
 | Regeneration reuses an approved reply container | Approval is cleared before the new text can paint, and the container receives a fresh ID. An old decision or queued update cannot reveal or replace the new reply. |
 | The user switches chats while a check or UI instruction is pending | Late check results, late tags from the old chat, and obsolete retry controls have no effect in the new chat. |
+| A start arrives without a token, or work from the first visit arrives after switching away and back | The controller rejects the start before it updates the UI. A new start with the return visit's token is eligible for review. |
 
 Design reference [Shared architecture and interface definitions](https://github.com/RonVentura/Hackathon-BeSafe-2026/blob/a111937bd4781e87085052beb5e6befdcf37e9db/ARCHITECTURE.md).
