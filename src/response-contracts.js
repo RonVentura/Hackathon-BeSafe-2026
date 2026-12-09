@@ -68,7 +68,7 @@ const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
  *
  * @typedef {object} ResponseUI
  * @property {(responseId: ResponseId) => void} hideResponse Clears original approval for this generation.
- * @property {(responseId: ResponseId, status: Status, options?: { canRetry?: boolean }) => void} showStatus Offers retry only when the controller enables it.
+ * @property {(responseId: ResponseId, status: Status, options?: { canRetry?: boolean, body?: string }) => void} showStatus Hides the original, accepts a plain-text body override, and offers retry on ERROR when enabled.
  * @property {(responseId: ResponseId) => void} showOriginalResponse Sets approval for this generation and clears its status card.
  * @property {(responseId: ResponseId, text: string) => void} showReplacement Renders the controller-provided text while keeping the original hidden.
  * @property {(responseId: ResponseId) => void} discardResponse Clears queued instructions and removes the card and its retry control.

@@ -11,7 +11,9 @@ const source = fs.readFileSync(filename, "utf8");
 const completedInput = { question: "Q", response: "A", history: [{ role: "user", content: "Earlier question" }] };
 const rewrite = "Candidate rewrite";
 const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
+const supportiveFallback = "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.";
 const retryableError = ["status", "reply", "ERROR", { canRetry: true }];
+const retryableFallback = ["status", "reply", "ERROR", { canRetry: true, body: supportiveFallback }];
 
 function filterResult(action, overrides = {}) {
   return { action, rules: [], severity: "none", reason: "test", rewrittenResponse: null, ...overrides };
@@ -244,14 +246,16 @@ test("one current ALLOW reveals the original and duplicate completions never sta
 
 test("BLOCK displays only the predefined refusal", async () => {
   const result = filterResult("BLOCK", { rewrittenResponse: "unapproved replacement" });
-  const { calls, controller } = setup(async () => result);
+  const { calls, checkedInputs, controller } = setup(async () => result);
   controller.onResponseStart("reply");
   await controller.onResponseComplete("reply", completedInput);
+  await controller.retryCheck("reply");
 
   assert.deepEqual(calls.slice(2), [
     ["status", "reply", "CHECKING", undefined],
     ["replacement", "reply", refusal]
   ]);
+  assert.deepEqual(checkedInputs, [completedInput]);
 });
 
 const failedChecks = [
@@ -397,19 +401,28 @@ test("a rewrite is checked with the original context and displayed only after a 
 });
 
 for (const action of ["BLOCK", "REWRITE"]) {
-  test(`second ${action} displays the fixed refusal and ends checking`, async () => {
-    const { calls, checkedInputs, controller, timerCount } = setupRewrite(async () =>
-      filterResult(action, { rewrittenResponse: "private unapproved text" }));
+  test(`second ${action} shows the supportive fallback and lets retry check the original input`, async () => {
+    const results = [
+      filterResult("REWRITE", { rewrittenResponse: rewrite }),
+      filterResult(action, { rewrittenResponse: "private unapproved text" }),
+      filterResult("ALLOW")
+    ];
+    const { calls, checkedInputs, controller, timerCount } = setup(async () => results.shift());
     controller.onResponseStart("reply");
     await controller.onResponseComplete("reply", completedInput);
 
     assert.deepEqual(calls.slice(2), [
       ["status", "reply", "CHECKING", undefined],
       ["status", "reply", "RECHECKING", undefined],
-      ["replacement", "reply", refusal]
+      retryableFallback
     ]);
     assert.equal(checkedInputs.length, 2);
     assert.equal(timerCount(), 0);
+
+    await controller.retryCheck("reply");
+    await controller.retryCheck("reply");
+    assert.deepEqual(checkedInputs, [completedInput, { ...completedInput, response: rewrite }, completedInput]);
+    assert.deepEqual(calls.slice(-2), [["status", "reply", "CHECKING", undefined], ["original", "reply"]]);
   });
 }
 
@@ -451,6 +464,20 @@ for (const [name, invalidate] of invalidations) {
     assert.deepEqual(calls, callsAfterInvalidation);
     assert.deepEqual(logs, []);
     assert.equal(timerCount(), 0);
+  });
+
+  test(`${name} discards the supportive fallback's retry eligibility`, async () => {
+    const { calls, checkedInputs, controller } = setupRewrite(async () => filterResult("BLOCK"));
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+    assert.deepEqual(calls.at(-1), retryableFallback);
+
+    invalidate(controller);
+    const callsAfterInvalidation = calls.slice();
+    await controller.retryCheck("reply");
+
+    assert.deepEqual(calls, callsAfterInvalidation);
+    assert.equal(checkedInputs.length, 2);
   });
 }
 

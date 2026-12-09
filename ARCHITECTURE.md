@@ -83,11 +83,11 @@ sequenceDiagram
 | First decision | Controller action | What the user sees |
 | --- | --- | --- |
 | `ALLOW` | Reveal the original and clear the waiting status. | Original response |
-| `REWRITE` | Keep the original hidden. Submit `rewrittenResponse` with the same question and history for a second check. | `RECHECKING`, then an approved rewrite, a predefined safe message, or an error |
+| `REWRITE` | Keep the original hidden. Submit `rewrittenResponse` with the same question and history for a second check. | `RECHECKING`, then an approved rewrite, a predefined supportive Hebrew message with a retry option, or an error |
 | `BLOCK` | Keep the original hidden and clear the waiting status. | A short, predefined refusal |
 | `ERROR` | Keep the original hidden and retain the completed input while retry is available. | A neutral error message with a retry option |
 
-The second check reveals the rewritten text only on `ALLOW`. A second `REWRITE` or `BLOCK` displays the predefined safe message. A failed or invalid result, including a timeout, follows the `ERROR` path and leaves all unapproved text hidden.
+The second check reveals the rewritten text only on `ALLOW`. A second `REWRITE` or `BLOCK` displays a predefined supportive Hebrew message in the error card with retry enabled and retains the original completed input. Retry starts a fresh check of the original input. A failed or invalid result, including a timeout, follows the `ERROR` path and leaves all unapproved text hidden.
 
 ```mermaid
 stateDiagram-v2
@@ -95,7 +95,8 @@ stateDiagram-v2
     accDescr: Streaming leads to checking or cancellation. The first check can reveal the original, block it, recheck a rewrite, or report an error. Retry restarts checking with the completed input.
     state "Original response" as Original
     state "Approved rewrite" as Replacement
-    state "Predefined refusal or safe message" as SafeMessage
+    state "Predefined refusal" as SafeMessage
+    state "Supportive fallback" as RewriteFallback
 
     [*] --> STREAMING
     STREAMING --> CHECKING: Response completes
@@ -106,9 +107,10 @@ stateDiagram-v2
     CHECKING --> SafeMessage: BLOCK
     CHECKING --> ERROR: Check fails
     RECHECKING --> Replacement: ALLOW
-    RECHECKING --> SafeMessage: BLOCK or REWRITE
+    RECHECKING --> RewriteFallback: BLOCK or REWRITE
     RECHECKING --> ERROR: Check fails
     ERROR --> CHECKING: Retry with completed input
+    RewriteFallback --> CHECKING: Retry with original completed input
     Original --> [*]
     Replacement --> [*]
     SafeMessage --> [*]
@@ -163,13 +165,15 @@ The filter reviews uncertain assessments again internally and returns `ERROR` if
 | Adapter → controller | `onResponseError(responseId: ResponseId): void` |
 | Controller → filter | `checkResponse(data: FilterInput): Promise<FilterResult>` |
 | Controller → UI | `hideResponse(responseId: ResponseId): void` |
-| Controller → UI | `showStatus(responseId: ResponseId, status: Status, options?: { canRetry?: boolean }): void` |
+| Controller → UI | `showStatus(responseId: ResponseId, status: Status, options?: { canRetry?: boolean, body?: string }): void` |
 | Controller → UI | `showOriginalResponse(responseId: ResponseId): void` |
 | Controller → UI | `showReplacement(responseId: ResponseId, text: string): void` |
 | Controller → UI | `discardResponse(responseId: ResponseId): void` |
 | UI → controller | `retryCheck(responseId: ResponseId): Promise<void>` |
 
 `discardResponse` clears queued instructions and removes the card and its retry control. On cancellation, the controller discards prior UI state before issuing the current hide and `CANCELLED` instructions. On regeneration or navigation, the controller discards affected IDs and rejects further updates for those generations. The controller offers retry only for a current response with completed input. The retry button invokes `retryCheck(responseId)` and the controller starts a fresh attempt for that ID.
+
+`showStatus` keeps the original hidden. The optional `body` replaces the status card's default body as plain text. The error card can show the custom body and Retry together when `canRetry` is `true`.
 
 ## Startup and data handling
 
@@ -190,7 +194,8 @@ Run the same scenarios on ChatGPT and Gemini as their adapters are implemented.
 | An untagged reply is inserted while extension JavaScript is delayed or fails to initialize | Reply text stays hidden from first paint. |
 | An active instruction arrives before the reply exists or before it is tagged | Only the latest applicable state is applied when the matching ID appears. A safe original appears only after its own `ALLOW`. |
 | A rewritten reply is approved | The original stays hidden and the rewritten text appears only after the second `ALLOW`. |
-| An unsafe reply is blocked, or its rewrite is rejected | Only the predefined refusal or safe message appears. |
+| An unsafe original is blocked | Only the predefined refusal appears. |
+| A rewrite is rejected | The supportive Hebrew message appears with retry. The original and all unapproved rewrites stay hidden, and retry checks the original completed input. |
 | An original or rewrite check fails, times out, or returns a malformed result | Unapproved text stays hidden and a neutral error appears. Retry calls `retryCheck` for the same ID, and a late `ALLOW` from an expired attempt has no effect. |
 | The user cancels before the reply is tagged | A late tag can show `CANCELLED` for the current conversation. Earlier queued status or reveal instructions have no effect. |
 | Regeneration reuses an approved reply container | Approval is cleared before the new text can paint, and the container receives a fresh ID. An old decision or queued update cannot reveal or replace the new reply. |

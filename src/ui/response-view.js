@@ -33,7 +33,7 @@ function createResponseView(controller) {
 
     if (presentation.status) {
       const onRetry = presentation.canRetry ? () => retry(responseId, card) : undefined;
-      const card = createBeSafeStatusCard(presentation.status, onRetry);
+      const card = createBeSafeStatusCard(presentation.status, onRetry, presentation.body);
       state.card = card;
     } else {
       state.card = createBeSafeReplacementCard(presentation.text);
@@ -90,7 +90,11 @@ function createResponseView(controller) {
     showStatus(responseId, status, options) {
       update(responseId, {
         approved: false,
-        presentation: { status, canRetry: status === "ERROR" && options?.canRetry === true }
+        presentation: {
+          status,
+          canRetry: status === "ERROR" && options?.canRetry === true,
+          body: options?.body
+        }
       });
     },
     showOriginalResponse(responseId) {

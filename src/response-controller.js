@@ -7,6 +7,7 @@ function createResponseController(dependencies) {
   const checkTimeoutMs = 5000;
   const interrupted = Symbol("check interrupted");
   const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
+  const supportiveFallback = "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.";
   const responseEpochs = new Map();
   let conversationEpoch = 0;
   let conversationResponses = new Map();
@@ -150,9 +151,14 @@ function createResponseController(dependencies) {
       if (!canApplyCheck(responseId, response, attempt, secondCheck, data)) return;
 
       const rewriteApproved = secondCheck.action === "ALLOW";
-      ui.showReplacement(responseId, rewriteApproved ? rewrite : refusal);
+      if (rewriteApproved) {
+        ui.showReplacement(responseId, rewrite);
+      } else {
+        ui.showStatus(responseId, "ERROR", { canRetry: true, body: supportiveFallback });
+      }
       clearCheckState(response);
-      response.status = rewriteApproved ? "REPLACED" : "BLOCK";
+      response.status = rewriteApproved ? "REPLACED" : "FALLBACK";
+      if (!rewriteApproved) response.retryInput = data;
     } catch {
       if (!isCurrentAttempt(responseId, response, attempt)) return;
       console.debug("BeSafe safety check", "UI update failed");
@@ -234,7 +240,7 @@ function createResponseController(dependencies) {
 
     async retryCheck(responseId) {
       const response = conversationResponses.get(responseId);
-      if (response?.status !== "ERROR" || !response.retryInput) return;
+      if (!response?.retryInput) return;
 
       await checkCompletedResponse(responseId, response, response.retryInput);
     }

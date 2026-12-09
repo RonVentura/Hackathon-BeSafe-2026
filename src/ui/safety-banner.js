@@ -51,9 +51,9 @@ const BESAFE_STATUS_CARDS = {
   }
 };
 
-function createBeSafeStatusCard(status, onRetry) {
+function createBeSafeStatusCard(status, onRetry, customBody) {
   const config = BESAFE_STATUS_CARDS[status];
-  const body = onRetry ? `${config.body} אפשר לנסות שוב בעוד רגע.` : config.body;
+  const body = customBody ?? (onRetry ? `${config.body} אפשר לנסות שוב בעוד רגע.` : config.body);
   return createBeSafeCard({ ...config, body }, onRetry);
 }
 
