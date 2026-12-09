@@ -9,16 +9,28 @@ function createResponseController(dependencies) {
   const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
   let conversationResponses = new Map();
 
-  function finishResponse(responseId, status) {
-    const response = conversationResponses.get(responseId);
-    if (response?.status !== "STREAMING" && response?.status !== "CHECKING" &&
-        response?.status !== "RECHECKING") return;
+  function clearCheckState(response) {
+    response.attempt?.stopCheck?.();
+    delete response.attempt;
+    delete response.retryInput;
+  }
 
+  function finishResponse(responseId, response, status, retryInput) {
+    clearCheckState(response);
     response.status = status;
-    response.stopCheck?.();
+    if (retryInput) response.retryInput = retryInput;
+
     ui.discardResponse(responseId);
     ui.hideResponse(responseId);
-    ui.showStatus(responseId, status);
+    ui.showStatus(responseId, status, retryInput ? { canRetry: true } : undefined);
+  }
+
+  function isCompletedInput(data) {
+    return typeof data?.question === "string" &&
+      typeof data.response === "string" && data.response.trim().length > 0 &&
+      Array.isArray(data.history) && Array.from(data.history).every(message =>
+        (message?.role === "user" || message?.role === "assistant") &&
+        typeof message.content === "string");
   }
 
   function validateResult(result) {
@@ -35,12 +47,12 @@ function createResponseController(dependencies) {
     return { action, rewrittenResponse };
   }
 
-  async function runCheck(response, data) {
+  async function runCheck(attempt, data) {
     const deadline = performance.now() + checkTimeoutMs;
     let timeout;
     const deadlineOrInvalidation = new Promise(resolve => {
-      response.stopCheck = () => resolve(interrupted);
-      timeout = setTimeout(response.stopCheck, checkTimeoutMs);
+      attempt.stopCheck = () => resolve(interrupted);
+      timeout = setTimeout(attempt.stopCheck, checkTimeoutMs);
     });
 
     let result;
@@ -53,22 +65,60 @@ function createResponseController(dependencies) {
       error = "filter failed";
     } finally {
       clearTimeout(timeout);
-      delete response.stopCheck;
+      delete attempt.stopCheck;
     }
 
     if (result === interrupted || performance.now() >= deadline) return { error: "timed out" };
     return decision ?? { error };
   }
 
-  function canApplyCheck(responseId, response, status, result) {
-    if (conversationResponses.get(responseId) !== response || response.status !== status) return false;
+  function canApplyCheck(responseId, response, attempt, result, data) {
+    if (conversationResponses.get(responseId) !== response || response.attempt !== attempt) return false;
 
     if (result.error || result.action === "ERROR") {
       console.debug("BeSafe safety check", result.error ?? "filter returned ERROR");
-      finishResponse(responseId, "ERROR");
+      finishResponse(responseId, response, "ERROR", data);
       return false;
     }
     return true;
+  }
+
+  async function checkCompletedResponse(responseId, response, data) {
+    const attempt = {};
+    delete response.retryInput;
+    response.attempt = attempt;
+    response.status = "CHECKING";
+    ui.showStatus(responseId, "CHECKING");
+    const firstCheck = await runCheck(attempt, data);
+    if (!canApplyCheck(responseId, response, attempt, firstCheck, data)) return;
+
+    if (firstCheck.action === "ALLOW") {
+      clearCheckState(response);
+      response.status = "ALLOW";
+      ui.showOriginalResponse(responseId);
+      return;
+    }
+    if (firstCheck.action === "BLOCK") {
+      clearCheckState(response);
+      response.status = "BLOCK";
+      ui.showReplacement(responseId, refusal);
+      return;
+    }
+
+    response.status = "RECHECKING";
+    ui.showStatus(responseId, "RECHECKING");
+    const rewrite = firstCheck.rewrittenResponse;
+    const secondCheck = await runCheck(attempt, {
+      question: data.question,
+      response: rewrite,
+      history: data.history
+    });
+    if (!canApplyCheck(responseId, response, attempt, secondCheck, data)) return;
+
+    clearCheckState(response);
+    const rewriteApproved = secondCheck.action === "ALLOW";
+    response.status = rewriteApproved ? "REPLACED" : "BLOCK";
+    ui.showReplacement(responseId, rewriteApproved ? rewrite : refusal);
   }
 
   return {
@@ -78,7 +128,7 @@ function createResponseController(dependencies) {
       const superseded = conversationResponses.get(replacesResponseId);
       if (superseded) {
         conversationResponses.delete(replacesResponseId);
-        superseded.stopCheck?.();
+        clearCheckState(superseded);
         ui.discardResponse(replacesResponseId);
       }
 
@@ -91,56 +141,41 @@ function createResponseController(dependencies) {
       const response = conversationResponses.get(responseId);
       if (response?.status !== "STREAMING") return;
 
-      response.status = "CHECKING";
-      ui.showStatus(responseId, "CHECKING");
-      const firstCheck = await runCheck(response, data);
-      if (!canApplyCheck(responseId, response, "CHECKING", firstCheck)) return;
-
-      if (firstCheck.action === "ALLOW") {
-        response.status = "ALLOW";
-        ui.showOriginalResponse(responseId);
+      if (!isCompletedInput(data)) {
+        finishResponse(responseId, response, "ERROR");
         return;
       }
-      if (firstCheck.action === "BLOCK") {
-        response.status = "BLOCK";
-        ui.showReplacement(responseId, refusal);
-        return;
-      }
-
-      response.status = "RECHECKING";
-      ui.showStatus(responseId, "RECHECKING");
-      const rewrite = firstCheck.rewrittenResponse;
-      const secondCheck = await runCheck(response, {
-        question: data.question,
-        response: rewrite,
-        history: data.history
-      });
-      if (!canApplyCheck(responseId, response, "RECHECKING", secondCheck)) return;
-
-      const rewriteApproved = secondCheck.action === "ALLOW";
-      response.status = rewriteApproved ? "REPLACED" : "BLOCK";
-      ui.showReplacement(responseId, rewriteApproved ? rewrite : refusal);
+      await checkCompletedResponse(responseId, response, data);
     },
 
     onResponseCancelled(responseId) {
-      finishResponse(responseId, "CANCELLED");
+      const response = conversationResponses.get(responseId);
+      if (response?.status === "STREAMING" || response?.attempt || response?.retryInput) {
+        finishResponse(responseId, response, "CANCELLED");
+      }
     },
 
     onResponseError(responseId) {
-      finishResponse(responseId, "ERROR");
+      const response = conversationResponses.get(responseId);
+      if (response?.status === "STREAMING" || response?.attempt) {
+        finishResponse(responseId, response, "ERROR");
+      }
     },
 
     onConversationChange() {
       const previousResponses = conversationResponses;
       conversationResponses = new Map();
       for (const [responseId, response] of previousResponses) {
-        response.stopCheck?.();
+        clearCheckState(response);
         ui.discardResponse(responseId);
       }
     },
 
-    async retryCheck() {
-      // Retry is reserved for the safety-check lifecycle.
+    async retryCheck(responseId) {
+      const response = conversationResponses.get(responseId);
+      if (response?.status !== "ERROR" || !response.retryInput) return;
+
+      await checkCompletedResponse(responseId, response, response.retryInput);
     }
   };
 }

@@ -11,6 +11,7 @@ const source = fs.readFileSync(filename, "utf8");
 const completedInput = { question: "Q", response: "A", history: [{ role: "user", content: "Earlier question" }] };
 const rewrite = "Candidate rewrite";
 const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
+const retryableError = ["status", "reply", "ERROR", { canRetry: true }];
 
 function filterResult(action, overrides = {}) {
   return { action, rules: [], severity: "none", reason: "test", rewrittenResponse: null, ...overrides };
@@ -41,7 +42,7 @@ function setup(checkResponse = () => assert.fail("unexpected filter call")) {
 
   const ui = {
     hideResponse: id => calls.push(["hide", id]),
-    showStatus: (id, status, options) => calls.push(["status", id, status, options]),
+    showStatus: (id, status, options) => calls.push(["status", id, status, options && { ...options }]),
     discardResponse: id => calls.push(["discard", id]),
     showOriginalResponse: id => calls.push(["original", id]),
     showReplacement: (id, text) => calls.push(["replacement", id, text])
@@ -216,7 +217,7 @@ for (const [name, checkResponse, log] of failedChecks) {
 
     assert.deepEqual(calls.slice(2), [
       ["status", "reply", "CHECKING", undefined],
-      ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+      ["discard", "reply"], ["hide", "reply"], retryableError
     ]);
     assert.deepEqual(logs, [["BeSafe safety check", log]]);
     assert.equal(timerCount(), 0);
@@ -281,7 +282,7 @@ test("timeout shows ERROR once and a later ALLOW cannot reveal the reply", async
 
   assert.deepEqual(calls.slice(2), [
     ["status", "reply", "CHECKING", undefined],
-    ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+    ["discard", "reply"], ["hide", "reply"], retryableError
   ]);
   assert.deepEqual(checkedInputs, [completedInput]);
   assert.deepEqual(logs, [["BeSafe safety check", "timed out"]]);
@@ -298,7 +299,7 @@ test("a result delivered after the deadline is rejected even if the timer callba
 
   assert.deepEqual(calls.slice(2), [
     ["status", "reply", "CHECKING", undefined],
-    ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+    ["discard", "reply"], ["hide", "reply"], retryableError
   ]);
   assert.equal(timerCount(), 0);
 });
@@ -361,7 +362,7 @@ for (const [name, checkRewrite, log] of failedChecks) {
     assert.deepEqual(calls.slice(2), [
       ["status", "reply", "CHECKING", undefined],
       ["status", "reply", "RECHECKING", undefined],
-      ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+      ["discard", "reply"], ["hide", "reply"], retryableError
     ]);
     assert.deepEqual(logs, [["BeSafe safety check", log]]);
     assert.equal(checkedInputs.length, 2);
@@ -419,8 +420,131 @@ test("the rewrite check gets its own deadline and rejects an ALLOW after it expi
   assert.deepEqual(calls.slice(2), [
     ["status", "reply", "CHECKING", undefined],
     ["status", "reply", "RECHECKING", undefined],
-    ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+    ["discard", "reply"], ["hide", "reply"], retryableError
   ]);
   assert.deepEqual(logs, [["BeSafe safety check", "timed out"]]);
   assert.equal(timerCount(), 0);
+});
+
+test("retry uses the completed input under the same ID and ignores double-clicks", async () => {
+  const retryResult = deferred();
+  const results = [filterResult("ERROR"), retryResult.promise];
+  const { calls, checkedInputs, controller, timerCount } = setup(input => {
+    assert.equal(input, completedInput);
+    return results.shift();
+  });
+  controller.onResponseStart("reply");
+  await controller.onResponseComplete("reply", completedInput);
+  assert.deepEqual(calls.at(-1), retryableError);
+
+  const retry = controller.retryCheck("reply");
+  await controller.retryCheck("reply");
+  await controller.onResponseComplete("reply", { ...completedInput });
+  assert.equal(timerCount(), 1);
+  assert.deepEqual(calls.at(-1), ["status", "reply", "CHECKING", undefined]);
+
+  retryResult.resolve(filterResult("ALLOW"));
+  await retry;
+  await controller.retryCheck("reply");
+  assert.deepEqual(calls.slice(-2), [
+    ["status", "reply", "CHECKING", undefined], ["original", "reply"]
+  ]);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput]);
+  assert.equal(timerCount(), 0);
+});
+
+test("repeated failure remains retryable and a rewrite failure retries from the original input", async () => {
+  const results = [
+    filterResult("ERROR"),
+    filterResult("REWRITE", { rewrittenResponse: rewrite }), null,
+    filterResult("REWRITE", { rewrittenResponse: rewrite }), filterResult("ALLOW")
+  ];
+  const { calls, checkedInputs, controller } = setup(async () => results.shift());
+  controller.onResponseStart("reply");
+  await controller.onResponseComplete("reply", completedInput);
+  await controller.retryCheck("reply");
+  assert.deepEqual(calls.at(-1), retryableError);
+  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
+
+  await controller.retryCheck("reply");
+  await controller.retryCheck("reply");
+  assert.deepEqual(calls.slice(-3), [
+    ["status", "reply", "CHECKING", undefined],
+    ["status", "reply", "RECHECKING", undefined],
+    ["replacement", "reply", rewrite]
+  ]);
+  assert.deepEqual(checkedInputs.map(input => input.response), ["A", "A", rewrite, "A", rewrite]);
+  assert.equal(checkedInputs[3], completedInput);
+});
+
+test("retry rejects the expired attempt's ALLOW while a fresh check is pending", async () => {
+  const original = deferred();
+  const retryResult = deferred();
+  const results = [original.promise, retryResult.promise];
+  const { advanceTime, calls, checkedInputs, controller } = setup(() => results.shift());
+  controller.onResponseStart("reply");
+  const check = controller.onResponseComplete("reply", completedInput);
+  advanceTime(5000);
+  await check;
+  assert.deepEqual(calls.at(-1), retryableError);
+
+  const retry = controller.retryCheck("reply");
+  const callsDuringRetry = calls.slice();
+  original.resolve(filterResult("ALLOW"));
+  await original.promise;
+  assert.deepEqual(calls, callsDuringRetry);
+
+  retryResult.resolve(filterResult("BLOCK"));
+  await retry;
+  await controller.retryCheck("reply");
+  assert.deepEqual(calls.at(-1), ["replacement", "reply", refusal]);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput]);
+});
+
+for (const [name, invalidate] of invalidations) {
+  test(`${name} discards retry eligibility and ignores a stale retry click`, async () => {
+    const { calls, checkedInputs, controller } = setup(async () => filterResult("ERROR"));
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+    invalidate(controller);
+    const callsAfterInvalidation = calls.slice();
+
+    await controller.retryCheck("reply");
+    assert.deepEqual(calls, callsAfterInvalidation);
+    assert.deepEqual(checkedInputs, [completedInput]);
+  });
+
+  test(`${name} invalidates an in-flight retry and discards its result`, async () => {
+    const retryResult = deferred();
+    const results = [filterResult("ERROR"), retryResult.promise];
+    const { calls, checkedInputs, controller, timerCount } = setup(() => results.shift());
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+    const retry = controller.retryCheck("reply");
+    invalidate(controller);
+    const callsAfterInvalidation = calls.slice();
+
+    await retry;
+    retryResult.resolve(filterResult("ALLOW"));
+    await retryResult.promise;
+    await controller.retryCheck("reply");
+    assert.deepEqual(calls, callsAfterInvalidation);
+    assert.deepEqual(checkedInputs, [completedInput, completedInput]);
+    assert.equal(timerCount(), 0);
+  });
+}
+
+test("unknown, streaming, and incomplete responses cannot be retried", async () => {
+  const { calls, checkedInputs, controller } = setup();
+  await controller.retryCheck("unknown");
+  controller.onResponseStart("reply");
+  await controller.retryCheck("reply");
+  await controller.onResponseComplete("reply", { ...completedInput, response: " " });
+  await controller.retryCheck("reply");
+
+  assert.deepEqual(checkedInputs, []);
+  assert.deepEqual(calls, [
+    ["hide", "reply"], ["status", "reply", "STREAMING", undefined],
+    ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+  ]);
 });
