@@ -10,6 +10,8 @@
         "src/response-contracts.js",
         "src/ui/safety-banner.js",
         "src/ui/response-view.js",
+        "src/safety/mock-safety-filter.js",
+        "src/response-controller.js",
         "src/adapters/chatgpt-adapter.js",
         "src/content-script.js"
       ]
@@ -21,6 +23,9 @@
         "src/response-contracts.js",
         "src/ui/safety-banner.js",
         "src/ui/response-view.js",
+        "src/safety/mock-safety-filter.js",
+        "src/response-controller.js",
+        "src/adapters/gemini-adapter.js",
         "src/content-script.js"
       ]
     }
