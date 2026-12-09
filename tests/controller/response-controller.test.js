@@ -8,7 +8,9 @@ const vm = require("node:vm");
 
 const filename = path.resolve(__dirname, "../../src/response-controller.js");
 const source = fs.readFileSync(filename, "utf8");
-const completedInput = { question: "Q", response: "A", history: [] };
+const completedInput = { question: "Q", response: "A", history: [{ role: "user", content: "Earlier question" }] };
+const rewrite = "Candidate rewrite";
+const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
 
 function filterResult(action, overrides = {}) {
   return { action, rules: [], severity: "none", reason: "test", rewrittenResponse: null, ...overrides };
@@ -66,6 +68,12 @@ function setup(checkResponse = () => assert.fail("unexpected filter call")) {
       }
     }
   };
+}
+
+function setupRewrite(checkRewrite) {
+  return setup(input => input === completedInput
+    ? Promise.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }))
+    : checkRewrite(input));
 }
 
 test("start hides the response before showing STREAMING and ignores a duplicate start", () => {
@@ -183,13 +191,12 @@ test("BLOCK displays only the predefined refusal", async () => {
 
   assert.deepEqual(calls.slice(2), [
     ["status", "reply", "CHECKING", undefined],
-    ["replacement", "reply", "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו."]
+    ["replacement", "reply", refusal]
   ]);
 });
 
 const failedChecks = [
   ["ERROR result", async () => filterResult("ERROR", { reason: "private reason" }), "filter returned ERROR"],
-  ["valid REWRITE", async () => filterResult("REWRITE", { rewrittenResponse: "private rewrite" }), "rewrite verification pending"],
   ["rejected check", async () => { throw new Error("private filter exception"); }, "filter failed"],
   ["synchronous exception", () => { throw new Error("private filter exception"); }, "filter failed"],
   ["missing result", async () => null, "invalid result"],
@@ -293,5 +300,127 @@ test("a result delivered after the deadline is rejected even if the timer callba
     ["status", "reply", "CHECKING", undefined],
     ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
   ]);
+  assert.equal(timerCount(), 0);
+});
+
+test("a rewrite is checked with the original context and displayed only after a second ALLOW", async () => {
+  const secondStarted = deferred();
+  const second = deferred();
+  const { calls, checkedInputs, controller, timerCount } = setupRewrite(input => {
+    secondStarted.resolve(input);
+    return second.promise;
+  });
+  controller.onResponseStart("reply");
+  const check = controller.onResponseComplete("reply", completedInput);
+  const secondInput = await secondStarted.promise;
+  await controller.onResponseComplete("reply", completedInput);
+
+  assert.deepEqual({ ...secondInput }, {
+    question: completedInput.question,
+    response: rewrite,
+    history: completedInput.history
+  });
+  assert.equal(secondInput.history, completedInput.history);
+  assert.deepEqual(calls.slice(2), [
+    ["status", "reply", "CHECKING", undefined],
+    ["status", "reply", "RECHECKING", undefined]
+  ]);
+
+  second.resolve(filterResult("ALLOW", { rewrittenResponse: "other text" }));
+  await check;
+  await controller.onResponseComplete("reply", completedInput);
+
+  assert.deepEqual(calls.slice(4), [["replacement", "reply", rewrite]]);
+  assert.deepEqual(checkedInputs, [completedInput, secondInput]);
+  assert.equal(timerCount(), 0);
+});
+
+for (const action of ["BLOCK", "REWRITE"]) {
+  test(`second ${action} displays the fixed refusal and ends checking`, async () => {
+    const { calls, checkedInputs, controller, timerCount } = setupRewrite(async () =>
+      filterResult(action, { rewrittenResponse: "private unapproved text" }));
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+
+    assert.deepEqual(calls.slice(2), [
+      ["status", "reply", "CHECKING", undefined],
+      ["status", "reply", "RECHECKING", undefined],
+      ["replacement", "reply", refusal]
+    ]);
+    assert.equal(checkedInputs.length, 2);
+    assert.equal(timerCount(), 0);
+  });
+}
+
+for (const [name, checkRewrite, log] of failedChecks) {
+  test(`second check with ${name} keeps both versions hidden`, async () => {
+    const { calls, checkedInputs, controller, logs, timerCount } = setupRewrite(checkRewrite);
+    controller.onResponseStart("reply");
+    await controller.onResponseComplete("reply", completedInput);
+
+    assert.deepEqual(calls.slice(2), [
+      ["status", "reply", "CHECKING", undefined],
+      ["status", "reply", "RECHECKING", undefined],
+      ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+    ]);
+    assert.deepEqual(logs, [["BeSafe safety check", log]]);
+    assert.equal(checkedInputs.length, 2);
+    assert.equal(timerCount(), 0);
+  });
+}
+
+for (const [name, invalidate] of invalidations) {
+  test(`${name} invalidates a pending rewrite check`, async () => {
+    const secondStarted = deferred();
+    const second = deferred();
+    const { calls, controller, logs, timerCount } = setupRewrite(() => {
+      secondStarted.resolve();
+      return second.promise;
+    });
+    controller.onResponseStart("reply");
+    const check = controller.onResponseComplete("reply", completedInput);
+    await secondStarted.promise;
+
+    invalidate(controller);
+    const callsAfterInvalidation = calls.slice();
+    await check;
+    second.resolve(filterResult("ALLOW"));
+    await second.promise;
+
+    assert.deepEqual(calls, callsAfterInvalidation);
+    assert.deepEqual(logs, []);
+    assert.equal(timerCount(), 0);
+  });
+}
+
+test("the rewrite check gets its own deadline and rejects an ALLOW after it expires", async () => {
+  const first = deferred();
+  const secondStarted = deferred();
+  const second = deferred();
+  const { advanceTime, calls, controller, logs, timerCount } = setup(input => {
+    if (input === completedInput) return first.promise;
+    secondStarted.resolve();
+    return second.promise;
+  });
+  controller.onResponseStart("reply");
+  const check = controller.onResponseComplete("reply", completedInput);
+  advanceTime(4000);
+  first.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }));
+  await secondStarted.promise;
+
+  advanceTime(4999);
+  assert.deepEqual(calls.at(-1), ["status", "reply", "RECHECKING", undefined]);
+  assert.equal(timerCount(), 1);
+  advanceTime(1);
+  await check;
+  second.resolve(filterResult("ALLOW"));
+  await second.promise;
+
+  assert.deepEqual(calls.slice(2), [
+    ["status", "reply", "CHECKING", undefined],
+    ["status", "reply", "RECHECKING", undefined],
+    ["discard", "reply"], ["hide", "reply"], ["status", "reply", "ERROR", undefined]
+  ]);
+  assert.deepEqual(logs, [["BeSafe safety check", "timed out"]]);
   assert.equal(timerCount(), 0);
 });

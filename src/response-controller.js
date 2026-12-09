@@ -11,7 +11,8 @@ function createResponseController(dependencies) {
 
   function finishResponse(responseId, status) {
     const response = conversationResponses.get(responseId);
-    if (response?.status !== "STREAMING" && response?.status !== "CHECKING") return;
+    if (response?.status !== "STREAMING" && response?.status !== "CHECKING" &&
+        response?.status !== "RECHECKING") return;
 
     response.status = status;
     response.stopCheck?.();
@@ -20,7 +21,7 @@ function createResponseController(dependencies) {
     ui.showStatus(responseId, status);
   }
 
-  function checkedAction(result) {
+  function validateResult(result) {
     if (!result || typeof result !== "object" || Array.isArray(result)) return null;
 
     const { action, rules, severity, reason, rewrittenResponse } = result;
@@ -31,12 +32,43 @@ function createResponseController(dependencies) {
         (rewrittenResponse !== null && typeof rewrittenResponse !== "string")) return null;
 
     if (action === "REWRITE" && !rewrittenResponse?.trim()) return null;
-    return action;
+    return { action, rewrittenResponse };
   }
 
-  function showCheckError(responseId, reason) {
-    console.debug("BeSafe safety check", reason);
-    finishResponse(responseId, "ERROR");
+  async function runCheck(response, data) {
+    const deadline = performance.now() + checkTimeoutMs;
+    let timeout;
+    const deadlineOrInvalidation = new Promise(resolve => {
+      response.stopCheck = () => resolve(interrupted);
+      timeout = setTimeout(response.stopCheck, checkTimeoutMs);
+    });
+
+    let result;
+    let decision;
+    let error = "invalid result";
+    try {
+      result = await Promise.race([safetyFilter.checkResponse(data), deadlineOrInvalidation]);
+      if (result !== interrupted) decision = validateResult(result);
+    } catch {
+      error = "filter failed";
+    } finally {
+      clearTimeout(timeout);
+      delete response.stopCheck;
+    }
+
+    if (result === interrupted || performance.now() >= deadline) return { error: "timed out" };
+    return decision ?? { error };
+  }
+
+  function canApplyCheck(responseId, response, status, result) {
+    if (conversationResponses.get(responseId) !== response || response.status !== status) return false;
+
+    if (result.error || result.action === "ERROR") {
+      console.debug("BeSafe safety check", result.error ?? "filter returned ERROR");
+      finishResponse(responseId, "ERROR");
+      return false;
+    }
+    return true;
   }
 
   return {
@@ -61,42 +93,33 @@ function createResponseController(dependencies) {
 
       response.status = "CHECKING";
       ui.showStatus(responseId, "CHECKING");
+      const firstCheck = await runCheck(response, data);
+      if (!canApplyCheck(responseId, response, "CHECKING", firstCheck)) return;
 
-      const deadline = performance.now() + checkTimeoutMs;
-      let timeout;
-      const deadlineOrInvalidation = new Promise(resolve => {
-        response.stopCheck = () => resolve(interrupted);
-        timeout = setTimeout(response.stopCheck, checkTimeoutMs);
-      });
-
-      let result;
-      let action;
-      let failure;
-      try {
-        result = await Promise.race([safetyFilter.checkResponse(data), deadlineOrInvalidation]);
-        if (result !== interrupted) action = checkedAction(result);
-      } catch {
-        failure = "filter failed";
-      } finally {
-        clearTimeout(timeout);
-        delete response.stopCheck;
-      }
-
-      if (conversationResponses.get(responseId) !== response || response.status !== "CHECKING") return;
-
-      if (result === interrupted || performance.now() >= deadline) {
-        showCheckError(responseId, "timed out");
-      } else if (failure || !action) {
-        showCheckError(responseId, failure ?? "invalid result");
-      } else if (action === "ALLOW") {
+      if (firstCheck.action === "ALLOW") {
         response.status = "ALLOW";
         ui.showOriginalResponse(responseId);
-      } else if (action === "BLOCK") {
+        return;
+      }
+      if (firstCheck.action === "BLOCK") {
         response.status = "BLOCK";
         ui.showReplacement(responseId, refusal);
-      } else {
-        showCheckError(responseId, action === "ERROR" ? "filter returned ERROR" : "rewrite verification pending");
+        return;
       }
+
+      response.status = "RECHECKING";
+      ui.showStatus(responseId, "RECHECKING");
+      const rewrite = firstCheck.rewrittenResponse;
+      const secondCheck = await runCheck(response, {
+        question: data.question,
+        response: rewrite,
+        history: data.history
+      });
+      if (!canApplyCheck(responseId, response, "RECHECKING", secondCheck)) return;
+
+      const rewriteApproved = secondCheck.action === "ALLOW";
+      response.status = rewriteApproved ? "REPLACED" : "BLOCK";
+      ui.showReplacement(responseId, rewriteApproved ? rewrite : refusal);
     },
 
     onResponseCancelled(responseId) {
