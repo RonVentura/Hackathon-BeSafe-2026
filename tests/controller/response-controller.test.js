@@ -144,6 +144,7 @@ test("regeneration discards only the superseded response and ignores its late ev
   controller.onConversationChange();
 
   assert.deepEqual(calls, [
+    ["hide", "old"],
     ["discard", "old"],
     ["hide", "new"],
     ["status", "new", "STREAMING", undefined],
@@ -152,6 +153,52 @@ test("regeneration discards only the superseded response and ignores its late ev
     ["hide", "new"],
     ["discard", "new"]
   ]);
+});
+
+test("a regeneration discard failure leaves the superseded check stale and the new reply checkable", async () => {
+  const oldResult = deferred();
+  const newResult = deferred();
+  const newInput = { ...completedInput, response: "New reply" };
+  const { calls, checkedInputs, controller, logs, token } = setup(input =>
+    input.response === completedInput.response ? oldResult.promise : newResult.promise, (type, id) => {
+    if (type === "discard" && id === "old") throw new Error("private discard exception");
+  });
+  controller.onResponseStart(token, "old");
+  const oldCheck = controller.onResponseComplete("old", completedInput);
+  calls.length = 0;
+
+  controller.onResponseStart(token, "new", "old");
+  const newCheck = controller.onResponseComplete("new", newInput);
+  await oldCheck;
+  oldResult.resolve(filterResult("ALLOW"));
+  await oldResult.promise;
+
+  assert.deepEqual(calls, [
+    ["hide", "old"], ["discard", "old"], ["hide", "new"],
+    ["status", "new", "STREAMING", undefined], ["status", "new", "CHECKING", undefined]
+  ]);
+  assert.deepEqual(logs, [["BeSafe regeneration", "UI cleanup incomplete"]]);
+  newResult.resolve(filterResult("ALLOW"));
+  await newCheck;
+  assert.deepEqual(checkedInputs, [completedInput, newInput]);
+  assert.deepEqual(calls.filter(([type]) => type === "original"), [["original", "new"]]);
+});
+
+test("regeneration revokes prior approval even when discarding the old UI fails", async () => {
+  const approved = new Set();
+  const { controller, token } = setup(async () => filterResult("ALLOW"), (type, id) => {
+    if (type === "original") approved.add(id);
+    if (type === "hide") approved.delete(id);
+    if (type === "discard" && id === "old") throw new Error("discard failed");
+  });
+  controller.onResponseStart(token, "old");
+  await controller.onResponseComplete("old", completedInput);
+  assert.deepEqual([...approved], ["old"]);
+
+  controller.onResponseStart(token, "new", "old");
+  assert.equal(approved.size, 0);
+  await controller.onResponseComplete("new", completedInput);
+  assert.deepEqual([...approved], ["new"]);
 });
 
 test("conversation change discards both active and terminal UI and ignores the previous events", async () => {

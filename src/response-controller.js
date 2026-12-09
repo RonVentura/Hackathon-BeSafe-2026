@@ -204,7 +204,11 @@ function createResponseController(dependencies) {
       if (superseded) {
         conversationResponses.delete(replacesResponseId);
         clearCheckState(superseded);
-        ui.discardResponse(replacesResponseId);
+        const succeeded = applyUIUpdates([
+          () => ui.hideResponse(replacesResponseId),
+          () => ui.discardResponse(replacesResponseId)
+        ]);
+        if (!succeeded) console.debug("BeSafe regeneration", "UI cleanup incomplete");
       }
       if (knownToken !== undefined) return;
 

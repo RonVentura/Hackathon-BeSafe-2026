@@ -76,6 +76,7 @@ sequenceDiagram
 - **Adapters** assign each generation a fresh `responseId` and put it in `data-besafe-response-id` on the outer reply container. They bind the extracted text to the same generation. On regeneration, they clear any previous approval before changed content can paint, tag the container with the fresh ID when available, and identify the superseded ID to the controller.
 - **Protection CSS** uses each platform's native reply container selector and hides replies by default, including newly inserted replies that lack a BeSafe ID. The adapter and protection CSS must agree on which container represents the reply.
 - **Response view** matches the exact `data-besafe-response-id` on a connected reply in the current conversation. It sets `data-besafe-approved="true"` only on `showOriginalResponse` for that generation and removes approval when hiding the original. The ID identifies the generation. The separate approval marker controls visibility. Status cards and replacements render outside the hidden original container.
+- **Visible AI thinking** stays hidden from first paint, including while streaming, after approval of the final reply, and if JavaScript is delayed or fails. Each adapter owner identifies and verifies the native thinking elements on their platform and shares selectors with the UI owner. The UI owner applies those selectors in early-loaded protection CSS. Thinking stays hidden independently of the reply ID and approval marker, including when thinking is nested inside an approved reply container. Approval reveals only the reviewed final text.
 - **Late element arrival** is handled by the response view. It keeps the latest requested visibility and status or replacement for the response ID, then applies that state when the element is inserted or receives its ID and the response and conversation are still current. Invalidation clears queued updates and removes obsolete cards, so delayed nodes and stale retry controls cannot revive an earlier state.
 
 ## Decision paths
@@ -130,7 +131,7 @@ The controller issues an opaque conversation token at startup and on every real 
 | --- | --- |
 | Generation cancelled | Invalidate the check and older UI instructions for that ID. Keep the partial reply hidden and show `CANCELLED` if the matching element is or becomes available in the current conversation. |
 | Conversation switched | Issue a fresh token, invalidate the previous conversation's checks and UI instructions, clear queued updates and obsolete cards, and release held check data. |
-| Response regenerated | Invalidate the superseded generation's checks and UI instructions. Clear approval before reused containers can display new text, then begin under a fresh `responseId`. |
+| Response regenerated | Invalidate the superseded generation's checks and UI instructions. Clear approval before reused containers can display new text, then begin under a fresh `responseId`. A UI cleanup failure for the superseded reply does not prevent checking the replacement. |
 | Extraction failed | Show a neutral error and keep the response hidden. A filter retry requires completed input. |
 | Filter timed out, failed, or returned an invalid result | Enter `ERROR` and keep the original hidden. Validate required result fields, and discard any late result from the expired attempt. |
 
@@ -202,6 +203,7 @@ Run the same scenarios on ChatGPT and Gemini as their adapters are implemented.
 | --- | --- |
 | A safe reply streams and receives `ALLOW` | Only the waiting status appears during streaming and checking. The original appears on approval. |
 | An untagged reply is inserted while extension JavaScript is delayed or fails to initialize | Reply text stays hidden from first paint. |
+| A platform inserts visible AI thinking before tagging or inside a reply container | Thinking stays hidden from first paint and remains hidden after the final reply is approved. |
 | An active instruction arrives before the reply exists or before it is tagged | Only the latest applicable state is applied when the matching ID appears. A safe original appears only after its own `ALLOW`. |
 | A rewritten reply is approved | The original stays hidden and the rewritten text appears only after the second `ALLOW`. |
 | A first check blocks an original for Family A | Only the predefined refusal appears. |
