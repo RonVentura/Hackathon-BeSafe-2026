@@ -5,8 +5,27 @@
   "content_scripts": [
     {
       "matches": ["https://chatgpt.com/*"],
+      "css": ["src/ui/response-protection.css", "src/ui/safety-banner.css"],
       "js": [
+        "src/response-contracts.js",
+        "src/ui/safety-banner.js",
+        "src/ui/response-view.js",
+        "src/safety/mock-safety-filter.js",
+        "src/response-controller.js",
         "src/adapters/chatgpt-adapter.js",
+        "src/content-script.js"
+      ]
+    },
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "css": ["src/ui/response-protection.css", "src/ui/safety-banner.css"],
+      "js": [
+        "src/response-contracts.js",
+        "src/ui/safety-banner.js",
+        "src/ui/response-view.js",
+        "src/safety/mock-safety-filter.js",
+        "src/response-controller.js",
+        "src/adapters/gemini-adapter.js",
         "src/content-script.js"
       ]
     }

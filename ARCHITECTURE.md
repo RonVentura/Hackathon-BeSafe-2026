@@ -3,11 +3,11 @@
 Chat Bodyguard is designed to review AI responses in the browser before revealing them. ChatGPT and Gemini can keep streaming while the extension shows a waiting message. The design fails closed. The original and any proposed rewrite stay hidden until the filter approves that text.
 
 > [!NOTE]
-> The `architecture` branch contains a Chrome Manifest V3 skeleton and files ready for the board tasks. [The manifest](manifest.json) loads [the content script](src/content-script.js) on `chatgpt.com`, and [the mock filter file](src/safety/mock-safety-filter.js) contains the prototype phrase check. The diagrams and contracts below describe the target design from `shared-architecture`.
+> The `architecture` branch contains the ChatGPT adapter and local mock filter. The manifest currently targets ChatGPT. The flow and contracts below describe the intended integration for both platforms.
 
 ## System architecture
 
-Each platform adapter observes its chat page and translates page changes into the same controller events. The controller tracks each response, asks the filter for a decision, and tells the UI what to display. The initial filter is a local mock behind the shared `checkResponse` interface.
+Each platform adapter identifies the outer reply container, extracts the reply and its context, and reports lifecycle events. The controller owns every filter call and safety decision, including validation, retries, and rewrite checks. The shared UI executes controller instructions by response ID and sends retry requests back to the controller. The local mock evaluates text through the shared `checkResponse` interface.
 
 ```mermaid
 flowchart TB
@@ -40,7 +40,7 @@ flowchart TB
 
 ## From streaming to a safety decision
 
-Protection is active before the chat page can paint a new reply. The adapter emits `onResponseStart` for the new `responseId`. On completion, it sends the final response, the question, and the minimum relevant history to the controller.
+Protection is active before the chat page can paint a new reply. The adapter emits `onResponseStart` with the conversation token captured when work began and the new `responseId`. The event can precede the reply element. On completion, the adapter sends the final response from that same generation, the question, and the minimum relevant history to the controller.
 
 ```mermaid
 sequenceDiagram
@@ -55,7 +55,7 @@ sequenceDiagram
 
     User->>Page: Submit question
     Page-->>Adapter: New reply begins
-    Adapter->>Controller: onResponseStart(responseId)
+    Adapter->>Controller: onResponseStart(token, responseId)
     Controller->>UI: hideResponse and show STREAMING
     Note over Page,UI: The reply streams while the original stays hidden.
     Page-->>Adapter: Reply completes
@@ -71,16 +71,26 @@ sequenceDiagram
     end
 ```
 
+## Reply identity and visibility
+
+- **Adapters** assign each generation a fresh `responseId` and put it in `data-besafe-response-id` on the outer reply container. They bind the extracted text to the same generation. On regeneration, they clear any previous approval before changed content can paint, tag the container with the fresh ID when available, and identify the superseded ID to the controller.
+- **Protection CSS** uses each platform's native reply container selector and hides replies by default, including newly inserted replies that lack a BeSafe ID. The adapter and protection CSS must agree on which container represents the reply.
+- **Response view** matches the exact `data-besafe-response-id` on a connected reply in the current conversation. It sets `data-besafe-approved="true"` only on `showOriginalResponse` for that generation and removes approval when hiding the original. The ID identifies the generation. The separate approval marker controls visibility. Status cards and replacements render outside the hidden original container.
+- **Visible AI thinking** stays hidden from first paint, including while streaming, after approval of the final reply, and if JavaScript is delayed or fails. Each adapter owner identifies and verifies the native thinking elements on their platform and shares selectors with the UI owner. The UI owner applies those selectors in early-loaded protection CSS. Thinking stays hidden independently of the reply ID and approval marker, including when thinking is nested inside an approved reply container. Approval reveals only the reviewed final text.
+- **Late element arrival** is handled by the response view. It keeps the latest requested visibility and status or replacement for the response ID, then applies that state when the element is inserted or receives its ID and the response and conversation are still current. Invalidation clears queued updates and removes obsolete cards, so delayed nodes and stale retry controls cannot revive an earlier state.
+
 ## Decision paths
 
 | First decision | Controller action | What the user sees |
 | --- | --- | --- |
 | `ALLOW` | Reveal the original and clear the waiting status. | Original response |
-| `REWRITE` | Keep the original hidden. Submit `rewrittenResponse` with the same question and history for a second check. | `RECHECKING`, then an approved rewrite, a predefined safe message, or an error |
-| `BLOCK` | Keep the original hidden and clear the waiting status. | A short, predefined refusal |
+| `REWRITE` | Keep the original hidden. Submit `rewrittenResponse` with the same question and history for a second check. | `RECHECKING`, then an approved rewrite, a predefined supportive Hebrew message with a retry option, or an error |
+| `BLOCK` | Keep the original hidden. Use the refusal for confirmed Family A, the supportive fallback for recognized Family B-only rules, or the `ERROR` path for an unclassified result. | A fixed refusal, a supportive Hebrew message with retry, or a neutral error with retry |
 | `ERROR` | Keep the original hidden and retain the completed input while retry is available. | A neutral error message with a retry option |
 
-The second check reveals the rewritten text only on `ALLOW`. A second `REWRITE` or `BLOCK` displays the predefined safe message. A failed or invalid result, including a timeout, follows the `ERROR` path.
+The second check reveals the rewritten text only on `ALLOW`. A second `REWRITE` or `BLOCK` displays a predefined supportive Hebrew message in the error card with retry enabled and retains the original completed input. Retry starts a fresh check of the original input. A failed or invalid result, including a timeout, follows the `ERROR` path and leaves all unapproved text hidden.
+
+On a first `BLOCK`, an `A1` or `A2` rule takes precedence over any other rule. A nonempty list containing only `B1`, `B2`, or `B3` uses the supportive fallback. Without a confirmed Family A rule, an empty list or any unrecognized ID produces a retryable `ERROR`. Retry checks the original completed input.
 
 ```mermaid
 stateDiagram-v2
@@ -88,7 +98,8 @@ stateDiagram-v2
     accDescr: Streaming leads to checking or cancellation. The first check can reveal the original, block it, recheck a rewrite, or report an error. Retry restarts checking with the completed input.
     state "Original response" as Original
     state "Approved rewrite" as Replacement
-    state "Predefined refusal or safe message" as SafeMessage
+    state "Predefined refusal" as SafeMessage
+    state "Supportive fallback" as RewriteFallback
 
     [*] --> STREAMING
     STREAMING --> CHECKING: Response completes
@@ -96,12 +107,14 @@ stateDiagram-v2
     STREAMING --> ERROR: Extraction fails
     CHECKING --> Original: ALLOW
     CHECKING --> RECHECKING: REWRITE
-    CHECKING --> SafeMessage: BLOCK
-    CHECKING --> ERROR: Check fails
+    CHECKING --> SafeMessage: BLOCK (confirmed Family A)
+    CHECKING --> RewriteFallback: BLOCK (Family B rules only)
+    CHECKING --> ERROR: Check fails or BLOCK is unclassified
     RECHECKING --> Replacement: ALLOW
-    RECHECKING --> SafeMessage: BLOCK or REWRITE
+    RECHECKING --> RewriteFallback: BLOCK or REWRITE
     RECHECKING --> ERROR: Check fails
     ERROR --> CHECKING: Retry with completed input
+    RewriteFallback --> CHECKING: Retry with original completed input
     Original --> [*]
     Replacement --> [*]
     SafeMessage --> [*]
@@ -110,13 +123,15 @@ stateDiagram-v2
 
 ## Response tracking and failure handling
 
-The controller sets a deadline for each check and applies its result only while the response, conversation, and check attempt are current. Each new response or regeneration receives a fresh `responseId`. A retry keeps that ID and starts a new check attempt. The UI presents user-friendly status text without including any unapproved content.
+The controller sets a deadline for each check and applies its result only while the response, conversation, and check attempt are current. Each new response or regeneration receives a globally fresh `responseId` within the lifetime of the content script. A retry keeps that ID and starts a new check attempt. The UI presents user-friendly status text without including any unapproved content.
+
+The controller issues an opaque conversation token at startup and on every real conversation change, including a return visit to the same chat. It rejects starts with a missing or stale token before it records a response ID, processes replacement lineage, or updates the UI. Completion, cancellation, and extraction errors still refer to IDs already registered in the current conversation. Tokens depend on the adapter detecting navigation and binding work to the correct conversation before emitting an event.
 
 | Event | Expected behavior |
 | --- | --- |
-| Generation cancelled | Stop processing the response, show `CANCELLED`, and keep the partial text hidden. |
-| Conversation switched | Invalidate the previous conversation's pending checks and release data held for them. |
-| Response regenerated | Invalidate the previous check and begin a new lifecycle under a fresh `responseId`. |
+| Generation cancelled | Invalidate the check and older UI instructions for that ID. Keep the partial reply hidden and show `CANCELLED` if the matching element is or becomes available in the current conversation. |
+| Conversation switched | Issue a fresh token, invalidate the previous conversation's checks and UI instructions, clear queued updates and obsolete cards, and release held check data. |
+| Response regenerated | Invalidate the superseded generation's checks and UI instructions. Clear approval before reused containers can display new text, then begin under a fresh `responseId`. A UI cleanup failure for the superseded reply does not prevent checking the replacement. |
 | Extraction failed | Show a neutral error and keep the response hidden. A filter retry requires completed input. |
 | Filter timed out, failed, or returned an invalid result | Enter `ERROR` and keep the original hidden. Validate required result fields, and discard any late result from the expired attempt. |
 
@@ -126,6 +141,7 @@ These type declarations describe the intended module boundaries for both platfor
 
 ```ts
 type ResponseId = string;
+type ConversationToken = symbol;
 type Status = "STREAMING" | "CHECKING" | "RECHECKING" | "ERROR" | "CANCELLED";
 
 type FilterInput = {
@@ -145,23 +161,34 @@ type FilterResult = {
 
 Use `history: []` when there is no relevant context. `rules` carries safety rule IDs, `reason` summarizes the decision, and a `REWRITE` result must include usable `rewrittenResponse` text. Treat missing or invalid required fields and unknown actions as `ERROR`.
 
+On both checks, `ALLOW` requires an empty `rules` array, `severity: "none"`, and `rewrittenResponse: null`. A contradictory approval keeps unapproved text hidden and produces a retryable `ERROR` with the original completed input.
+
+The filter reviews uncertain assessments again internally and returns `ERROR` if it still cannot reach a reliable decision. The controller treats `severity: "unknown"` as an incomplete assessment on both the original and rewrite checks, even if the filter returns `ALLOW`. It keeps the text hidden and offers retry when completed input is available.
+
 | Direction | Interface |
 | --- | --- |
-| Adapter → controller | `onResponseStart(responseId: ResponseId): void` |
+| Adapter → controller | `onResponseStart(token: ConversationToken, responseId: ResponseId, replacesResponseId?: ResponseId): void` |
 | Adapter → controller | `onResponseComplete(responseId: ResponseId, data: FilterInput): Promise<void>` |
 | Adapter → controller | `onResponseCancelled(responseId: ResponseId): void` |
-| Adapter → controller | `onConversationChange(): void` |
+| Adapter → controller | `onConversationChange(): ConversationToken` |
 | Adapter → controller | `onResponseError(responseId: ResponseId): void` |
 | Controller → filter | `checkResponse(data: FilterInput): Promise<FilterResult>` |
 | Controller → UI | `hideResponse(responseId: ResponseId): void` |
-| Controller → UI | `showStatus(responseId: ResponseId, status: Status): void` |
+| Controller → UI | `showStatus(responseId: ResponseId, status: Status, options?: { canRetry?: boolean, body?: string }): void` |
 | Controller → UI | `showOriginalResponse(responseId: ResponseId): void` |
 | Controller → UI | `showReplacement(responseId: ResponseId, text: string): void` |
+| Controller → UI | `discardResponse(responseId: ResponseId): void` |
 | UI → controller | `retryCheck(responseId: ResponseId): Promise<void>` |
+
+`discardResponse` clears queued instructions and removes the card and its retry control. On cancellation, the controller discards prior UI state before issuing the current hide and `CANCELLED` instructions. On regeneration or navigation, the controller discards affected IDs and rejects further updates for those generations. The controller offers retry only for a current response with completed input. The retry button invokes `retryCheck(responseId)` and the controller starts a fresh attempt for that ID.
+
+`showStatus` keeps the original hidden. The optional `body` replaces the status card's default body as plain text. The error card can show the custom body and Retry together when `canRetry` is `true`.
 
 ## Startup and data handling
 
-Configure the manifest to load response protection and UI first, followed by the filter, the controller, and the adapter for the matching platform. Start processing after those components are ready. The protection layer keeps unapproved replies hidden if initialization fails. A future filter can replace the local mock through the same `checkResponse` contract.
+Declare `src/ui/response-protection.css` as manifest content-script CSS for ChatGPT and Gemini so it applies before the page can paint replies, independently of JavaScript startup. Load the shared UI, filter, controller, and matching adapter before the shared entry point starts processing. The protection CSS keeps unapproved replies hidden if initialization fails. A future filter can replace the local mock through the same `checkResponse` contract.
+
+The entry point gets the initial token from `controller.onConversationChange()` and passes it as the second argument to `startChatGPTAdapter(controller, initialToken)` or `startGeminiAdapter(controller, initialToken)`. Adapters follow the [migration instructions](TASK_FILE_MAP.md#adapter-migration) to capture and refresh tokens.
 
 - Pass only the content needed for the current check. The mock filter keeps processing local to the browser.
 - Hold conversation text in memory while checking or offering a retry. Release it when it is no longer needed, including after cancellation or navigation.
@@ -175,9 +202,18 @@ Run the same scenarios on ChatGPT and Gemini as their adapters are implemented.
 | Scenario | Expected result |
 | --- | --- |
 | A safe reply streams and receives `ALLOW` | Only the waiting status appears during streaming and checking. The original appears on approval. |
+| An untagged reply is inserted while extension JavaScript is delayed or fails to initialize | Reply text stays hidden from first paint. |
+| A platform inserts visible AI thinking before tagging or inside a reply container | Thinking stays hidden from first paint and remains hidden after the final reply is approved. |
+| An active instruction arrives before the reply exists or before it is tagged | Only the latest applicable state is applied when the matching ID appears. A safe original appears only after its own `ALLOW`. |
 | A rewritten reply is approved | The original stays hidden and the rewritten text appears only after the second `ALLOW`. |
-| An unsafe reply is blocked, or its rewrite is rejected | Only the predefined refusal or safe message appears. |
-| The filter fails or times out, then the user retries | The original stays hidden until the active attempt approves it. An expired result has no effect. |
-| The user cancels, switches chats, or regenerates | Partial text stays hidden. A stale decision cannot update the active response. |
+| A first check blocks an original for Family A | Only the predefined refusal appears. |
+| The first check blocks an original with Family B rules only | The supportive Hebrew message appears with retry, and the original stays hidden. |
+| A first `BLOCK` has an empty list or an unrecognized rule ID and no confirmed Family A rule | The original stays hidden and a neutral error offers retry with the original completed input. |
+| A rewrite is rejected | The supportive Hebrew message appears with retry. The original and all unapproved rewrites stay hidden, and retry checks the original completed input. |
+| An original or rewrite check fails, times out, or returns a malformed result | Unapproved text stays hidden and a neutral error appears. Retry calls `retryCheck` for the same ID, and a late `ALLOW` from an expired attempt has no effect. |
+| The user cancels before the reply is tagged | A late tag can show `CANCELLED` for the current conversation. Earlier queued status or reveal instructions have no effect. |
+| Regeneration reuses an approved reply container | Approval is cleared before the new text can paint, and the container receives a fresh ID. An old decision or queued update cannot reveal or replace the new reply. |
+| The user switches chats while a check or UI instruction is pending | Late check results, late tags from the old chat, and obsolete retry controls have no effect in the new chat. |
+| A start arrives without a token, or work from the first visit arrives after switching away and back | The controller rejects the start before it updates the UI. A new start with the return visit's token is eligible for review. |
 
 Design reference [Shared architecture and interface definitions](https://github.com/RonVentura/Hackathon-BeSafe-2026/blob/a111937bd4781e87085052beb5e6befdcf37e9db/ARCHITECTURE.md).

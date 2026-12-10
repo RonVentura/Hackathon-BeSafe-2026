@@ -1,1 +1,6 @@
-/* Add the rules that hide unreviewed replies before the page can paint them. */
+/* Native selectors keep replies hidden even before the adapter tags them. */
+[data-chatgpt-assistant-response]:not([data-besafe-response-id][data-besafe-approved="true"]),
+model-response:not([data-besafe-response-id][data-besafe-approved="true"]),
+[data-besafe-response-id]:not([data-besafe-approved="true"]) {
+  display: none !important;
+}
