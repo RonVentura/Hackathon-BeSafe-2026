@@ -31,6 +31,19 @@ const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
  */
 
 /**
+ * Binds completed input to the exact outer reply element for its generation.
+ * @typedef {object} ResponseBinding
+ * @property {Element} element
+ * @property {() => (string | null)} readText Reads current final text with the same extraction as FilterInput.response. Returns null for detached, replaced, obsolete, or ambiguous replies.
+ */
+
+/**
+ * @typedef {object} OriginalApproval
+ * @property {Element} element The exact element whose text was checked.
+ * @property {() => boolean} isCurrent Confirms the response and its checked text still match.
+ */
+
+/**
  * @typedef {object} FilterResult
  * @property {FilterAction} action
  * @property {string[]} rules
@@ -48,7 +61,7 @@ const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
  *
  * @typedef {object} ResponseController
  * @property {(token: ConversationToken, responseId: ResponseId, replacesResponseId?: ResponseId) => void} onResponseStart Uses the token captured when work began. May arrive before the reply element. On regeneration, identifies the superseded response.
- * @property {(responseId: ResponseId, data: FilterInput) => Promise<void>} onResponseComplete
+ * @property {(responseId: ResponseId, data: FilterInput, binding: ResponseBinding) => Promise<void>} onResponseComplete Requires a live text binding before checking or revealing a completed reply.
  * @property {(responseId: ResponseId) => void} onResponseCancelled
  * @property {() => ConversationToken} onConversationChange Invalidates previous work and issues a fresh token at startup and each real conversation change.
  * @property {(responseId: ResponseId) => void} onResponseError
@@ -70,7 +83,7 @@ const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
  * @typedef {object} ResponseUI
  * @property {(responseId: ResponseId) => void} hideResponse Clears original approval for this generation.
  * @property {(responseId: ResponseId, status: Status, options?: { canRetry?: boolean, body?: string }) => void} showStatus Hides the original, accepts a plain-text body override, and offers retry on ERROR when enabled.
- * @property {(responseId: ResponseId) => void} showOriginalResponse Sets approval for this generation and clears its status card.
+ * @property {(responseId: ResponseId, approval: OriginalApproval) => boolean} showOriginalResponse Approves only the exact connected, uniquely tagged element while isCurrent is true. Returns false if it cannot reveal safely.
  * @property {(responseId: ResponseId, text: string) => void} showReplacement Renders the controller-provided text while keeping the original hidden.
  * @property {(responseId: ResponseId) => void} discardResponse Clears queued instructions and removes the card and its retry control.
  */

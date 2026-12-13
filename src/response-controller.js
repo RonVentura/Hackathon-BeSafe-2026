@@ -109,25 +109,50 @@ function createResponseController(dependencies) {
     return conversationResponses.get(responseId) === response && response.attempt === attempt;
   }
 
-  function canApplyCheck(responseId, response, attempt, result, data) {
+  function matchesCheckedText(readText, checkedText) {
+    try {
+      return readText() === checkedText;
+    } catch {
+      return false;
+    }
+  }
+
+  function canApplyCheck(responseId, response, attempt, result, review) {
     if (!isCurrentAttempt(responseId, response, attempt)) return false;
 
+    if (!matchesCheckedText(review.readText, review.data.response)) {
+      console.debug("BeSafe safety check", "reply changed or unavailable");
+      finishResponse(responseId, response, "ERROR");
+      return false;
+    }
     if (result.error || result.action === "ERROR") {
       console.debug("BeSafe safety check", result.error ?? "filter returned ERROR");
-      finishResponse(responseId, response, "ERROR", data);
+      finishResponse(responseId, response, "ERROR", review);
       return false;
     }
     return true;
   }
 
-  function showSupportiveFallback(responseId, response, data) {
+  function showSupportiveFallback(responseId, response, review) {
     ui.showStatus(responseId, "ERROR", { canRetry: true, body: supportiveFallback });
     clearCheckState(response);
     response.status = "FALLBACK";
-    response.retryInput = data;
+    response.retryInput = review;
   }
 
-  async function checkCompletedResponse(responseId, response, data) {
+  function originalApproval(responseId, response, element, readText, checkedText) {
+    return {
+      element,
+      isCurrent: () => conversationResponses.get(responseId) === response && matchesCheckedText(readText, checkedText)
+    };
+  }
+
+  async function checkCompletedResponse(responseId, response, review) {
+    const { data, element, readText } = review;
+    if (!matchesCheckedText(readText, data.response)) {
+      finishResponse(responseId, response, "ERROR");
+      return;
+    }
     const attempt = {};
     delete response.retryInput;
     response.attempt = attempt;
@@ -136,10 +161,14 @@ function createResponseController(dependencies) {
     try {
       ui.showStatus(responseId, "CHECKING");
       const firstCheck = await runCheck(attempt, data);
-      if (!canApplyCheck(responseId, response, attempt, firstCheck, data)) return;
+      if (!canApplyCheck(responseId, response, attempt, firstCheck, review)) return;
 
       if (firstCheck.action === "ALLOW") {
-        ui.showOriginalResponse(responseId);
+        const shown = ui.showOriginalResponse(responseId, originalApproval(responseId, response, element, readText, data.response));
+        if (!shown) {
+          finishResponse(responseId, response, "ERROR");
+          return;
+        }
         clearCheckState(response);
         response.status = "ALLOW";
         return;
@@ -151,10 +180,10 @@ function createResponseController(dependencies) {
           clearCheckState(response);
           response.status = "BLOCK";
         } else if (rules.length > 0 && rules.every(rule => ["B1", "B2", "B3"].includes(rule))) {
-          showSupportiveFallback(responseId, response, data);
+          showSupportiveFallback(responseId, response, review);
         } else {
           console.debug("BeSafe safety check", "unclassified block");
-          finishResponse(responseId, response, "ERROR", data);
+          finishResponse(responseId, response, "ERROR", review);
         }
         return;
       }
@@ -167,10 +196,10 @@ function createResponseController(dependencies) {
         response: rewrite,
         history: data.history
       }));
-      if (!canApplyCheck(responseId, response, attempt, secondCheck, data)) return;
+      if (!canApplyCheck(responseId, response, attempt, secondCheck, review)) return;
 
       if (secondCheck.action !== "ALLOW") {
-        showSupportiveFallback(responseId, response, data);
+        showSupportiveFallback(responseId, response, review);
         return;
       }
       ui.showReplacement(responseId, rewrite);
@@ -179,7 +208,7 @@ function createResponseController(dependencies) {
     } catch {
       if (!isCurrentAttempt(responseId, response, attempt)) return;
       console.debug("BeSafe safety check", "UI update failed");
-      finishResponse(responseId, response, "ERROR", data);
+      finishResponse(responseId, response, "ERROR", review);
     }
   }
 
@@ -217,16 +246,17 @@ function createResponseController(dependencies) {
       ui.showStatus(responseId, "STREAMING");
     },
 
-    async onResponseComplete(responseId, data) {
+    async onResponseComplete(responseId, data, binding) {
       const response = conversationResponses.get(responseId);
       if (response?.status !== "STREAMING") return;
 
       const input = snapshotInput(data);
-      if (!input) {
+      if (!input || !binding?.element || typeof binding.readText !== "function") {
         finishResponse(responseId, response, "ERROR");
         return;
       }
-      await checkCompletedResponse(responseId, response, input);
+      const { element, readText } = binding;
+      await checkCompletedResponse(responseId, response, { data: input, element, readText });
     },
 
     onResponseCancelled(responseId) {

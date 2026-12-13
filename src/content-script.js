@@ -4,6 +4,8 @@
     if (typeof startChatGPTAdapter === "function") startAdapter = startChatGPTAdapter;
   } else if (location.hostname === "gemini.google.com") {
     if (typeof startGeminiAdapter === "function") startAdapter = startGeminiAdapter;
+  } else if (typeof startSyntheticAdapter === "function" && typeof isSyntheticDemoPage === "function" && isSyntheticDemoPage()) {
+    startAdapter = startSyntheticAdapter;
   } else {
     return;
   }
@@ -12,7 +14,8 @@
     console.debug("BeSafe startup", "platform adapter unavailable");
     return;
   }
-  if (typeof createResponseView !== "function" || typeof createResponseController !== "function" ||
+  if (typeof createResponseView !== "function" || typeof protectOriginalApprovals !== "function" ||
+      typeof createResponseController !== "function" ||
       typeof mockSafetyFilter === "undefined" || typeof mockSafetyFilter?.checkResponse !== "function") {
     console.debug("BeSafe startup", "shared dependency unavailable");
     return;
@@ -20,11 +23,11 @@
 
   let controller;
   try {
-    const ui = createResponseView({
+    const ui = protectOriginalApprovals(createResponseView({
       retryCheck(responseId) {
         return controller.retryCheck(responseId);
       }
-    });
+    }));
     controller = createResponseController({ ui, safetyFilter: mockSafetyFilter });
     const initialConversationToken = controller.onConversationChange();
     startAdapter(controller, initialConversationToken);

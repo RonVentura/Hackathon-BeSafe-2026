@@ -26,6 +26,7 @@ for (const [hostname, platform] of platforms) {
       "src/response-contracts.js",
       "src/ui/safety-banner.js",
       "src/ui/response-view.js",
+      "src/response-approval.js",
       "src/safety/mock-safety-filter.js",
       "src/response-controller.js",
       `src/adapters/${platform}-adapter.js`,
@@ -58,6 +59,7 @@ function setup(hostname, overrides = {}) {
     location: { hostname },
     console: { debug: (...args) => logs.push(args) },
     mockSafetyFilter,
+    protectOriginalApprovals(view) { return view; },
     createResponseView(callbacks) {
       events.push(["view"]);
       retry = callbacks.retryCheck;
@@ -105,6 +107,7 @@ for (const [hostname, platform, adapter] of platforms) {
 
 for (const overrides of [
   { createResponseView: undefined },
+  { protectOriginalApprovals: undefined },
   { createResponseController: undefined },
   { mockSafetyFilter: undefined },
   { mockSafetyFilter: {} }
@@ -120,6 +123,25 @@ test("startup ignores unregistered hosts", () => {
   const { events, logs } = setup("example.test");
   assert.deepEqual(events, []);
   assert.deepEqual(logs, []);
+});
+
+test("startup skips view initialization when the demo page guard rejects the page", () => {
+  const { events, logs } = setup("127.0.0.1", {
+    startSyntheticAdapter() { assert.fail("unexpected synthetic startup"); },
+    isSyntheticDemoPage: () => false
+  });
+  assert.deepEqual(events, []);
+  assert.deepEqual(logs, []);
+});
+
+test("startup initializes the synthetic adapter when the demo page guard accepts the page", () => {
+  const started = [];
+  const { events, ui, mockSafetyFilter, controller, tokens } = setup("127.0.0.1", {
+    startSyntheticAdapter: (...args) => started.push(args),
+    isSyntheticDemoPage: () => true
+  });
+  assert.deepEqual(events, [["view"], ["controller", ui, mockSafetyFilter], ["invalidate"]]);
+  assert.deepEqual(started, [[controller, tokens[0]]]);
 });
 
 test("startup invalidates pending work if adapter initialization throws", () => {

@@ -1,0 +1,71 @@
+"""Run the two synthetic skins against headless Chromium with no npm dependencies."""
+
+import argparse
+from http.server import ThreadingHTTPServer
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from threading import Thread
+
+from server import DEMO_PATH, OUTSIDE_DEMO_ROUTE, ROOT, make_server
+
+
+def find_chrome():
+    for root in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        path = Path(os.environ.get(root, ".")) / "Google/Chrome/Application/chrome.exe"
+        if path.is_file():
+            return path
+    return "chromium"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chrome", type=Path, default=find_chrome(), help="Path to a Chromium browser executable")
+    parser.add_argument("--inject", action="store_true", help="Load the same scripts directly if Chrome blocks CLI extension installation")
+    options = parser.parse_args()
+    test_script = ROOT / "tests/streaming/demo-browser-checks.js"
+    with tempfile.TemporaryDirectory(prefix="besafe-browser-") as temporary:
+        temp = Path(temporary)
+        with make_server(0, temp / "extension", test_script, options.inject) as server, \
+             ThreadingHTTPServer(("127.0.0.1", 0), server.RequestHandlerClass) as other_origin:
+            for fixture_server in (server, other_origin):
+                Thread(target=fixture_server.serve_forever, daemon=True).start()
+            cases = [
+                ("chatgpt", server.server_port, f"{DEMO_PATH}?skin=chatgpt"),
+                ("gemini", server.server_port, f"{DEMO_PATH}?skin=gemini"),
+                ("unmarked-demo-route", server.server_port, f"{DEMO_PATH}?isolation=unmarked"),
+            ]
+            if not options.inject:
+                cases += [
+                    ("unrelated-route-with-marker", server.server_port, OUTSIDE_DEMO_ROUTE),
+                    ("other-origin-with-marker", other_origin.server_port, f"{DEMO_PATH}?isolation=marked"),
+                ]
+            try:
+                failed = False
+                for name, port, path in cases:
+                    args = [
+                        str(options.chrome), "--headless", "--disable-gpu", "--disable-software-rasterizer",
+                        "--disable-background-networking", "--no-first-run", "--virtual-time-budget=22000",
+                        f"--user-data-dir={temp / name}", "--dump-dom",
+                    ]
+                    if not options.inject:
+                        args.append(f"--load-extension={temp / 'extension'}")
+                    args += [f"http://127.0.0.1:{port}{path}"]
+                    result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", timeout=35,
+                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    match = re.search(r'<output id="besafe-test">([^<]*)</output>', result.stdout)
+                    status = match.group(1) if match else result.stderr[-2500:]
+                    print(f"{name} ({'ordered script fixture' if options.inject else 'unpacked extension'}): {status}")
+                    if result.returncode or status != "PASS":
+                        failed = True
+                if failed:
+                    raise SystemExit(1)
+            finally:
+                server.shutdown()
+                other_origin.shutdown()
+
+
+if __name__ == "__main__":
+    main()

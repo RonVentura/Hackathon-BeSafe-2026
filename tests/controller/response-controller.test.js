@@ -51,7 +51,11 @@ function setup(checkResponse = () => assert.fail("unexpected filter call"), onUI
     hideResponse: id => recordUI("hide", id),
     showStatus: (id, status, options) => recordUI("status", id, status, options && { ...options }),
     discardResponse: id => recordUI("discard", id),
-    showOriginalResponse: id => recordUI("original", id),
+    showOriginalResponse(id, approval) {
+      assert.equal(approval.isCurrent(), true);
+      recordUI("original", id);
+      return true;
+    },
     showReplacement: (id, text) => recordUI("replacement", id, text)
   };
   const safetyFilter = {
@@ -66,7 +70,14 @@ function setup(checkResponse = () => assert.fail("unexpected filter call"), onUI
     checkedInputs,
     logs,
     timerCount: () => timers.size,
-    controller,
+    controller: {
+      ...controller,
+      onResponseComplete(id, data, ...bindings) {
+        const text = data?.response;
+        const binding = bindings.length ? bindings[0] : { element: {}, readText: () => text };
+        return controller.onResponseComplete(id, data, binding);
+      }
+    },
     token: controller.onConversationChange(),
     advanceTime(ms, runTimers = true) {
       now += ms;
@@ -80,11 +91,54 @@ function setup(checkResponse = () => assert.fail("unexpected filter call"), onUI
   };
 }
 
+test("completion without a live binding stays hidden without calling the filter", async () => {
+  const { controller, token, calls, checkedInputs } = setup();
+  controller.onResponseStart(token, "reply");
+  await controller.onResponseComplete("reply", completedInput, undefined);
+  assert.deepEqual(checkedInputs, []);
+  assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", undefined]);
+});
+
+test("a pending ALLOW cannot reveal text swapped into the same reply", async () => {
+  const result = deferred();
+  const { controller, token, calls, checkedInputs } = setup(() => result.promise);
+  let text = completedInput.response;
+  controller.onResponseStart(token, "reply");
+  const check = controller.onResponseComplete("reply", completedInput, { element: {}, readText: () => text });
+  text = "Different text";
+  result.resolve(filterResult("ALLOW"));
+  await check;
+  await controller.retryCheck("reply");
+  assert.deepEqual(checkedInputs, [completedInput]);
+  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
+  assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", undefined]);
+});
+
 function setupRewrite(checkRewrite) {
   return setup(input => input.response === completedInput.response
     ? Promise.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }))
     : checkRewrite(input));
 }
+
+test("a second ALLOW cannot display a rewrite after the bound original changes", async () => {
+  const secondStarted = deferred();
+  const secondResult = deferred();
+  const { controller, token, calls, checkedInputs } = setupRewrite(() => {
+    secondStarted.resolve();
+    return secondResult.promise;
+  });
+  let text = completedInput.response;
+  controller.onResponseStart(token, "reply");
+  const check = controller.onResponseComplete("reply", completedInput, { element: {}, readText: () => text });
+  await secondStarted.promise;
+  text = "Different text";
+  secondResult.resolve(filterResult("ALLOW"));
+  await check;
+  await controller.retryCheck("reply");
+  assert.deepEqual(checkedInputs, [completedInput, { ...completedInput, response: rewrite }]);
+  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
+  assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", undefined]);
+});
 
 test("start hides the response before showing STREAMING and ignores a duplicate start", () => {
   const { calls, controller, token } = setup();
