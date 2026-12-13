@@ -14,8 +14,10 @@ function startChatGPTAdapter(controller, initialToken) {
     const ASSISTANT_SELECTOR =
         '[data-dil-source-message-id][data-markdown-copy="contents"]';
 
-    const ROOT_SELECTOR =
-        '[data-chatgpt-conversation-selection-target]';
+    const ROOT_ATTRIBUTE =
+        "data-chatgpt-conversation-selection-target";
+
+    const ROOT_SELECTOR = `[${ROOT_ATTRIBUTE}]`;
 
     const REPLY_SELECTOR =
         '[data-chatgpt-assistant-response]';
@@ -26,13 +28,21 @@ function startChatGPTAdapter(controller, initialToken) {
     let currentToken = initialToken;
     let path = location.pathname;
     let active = null;
-    let temporaryRoot = null;
-    let temporaryRootPath = null;
 
-    const conversationRoots = new Map();
+    // Root displayed on the most recent tick, and the route it belonged to.
+    let lastRoot = null;
+    let lastRootPath = null;
+    let lastRootNativeId = null;
+
+    // Root of the conversation we navigated away from. It must not be
+    // bound to the new token while it is still displayed during navigation.
+    let staleRoot = null;
+
+    let lastDiagnostic = "";
 
     let menuTarget = null;
     let previousReplies = new Map();
+    let previousRepliesRoot = null;
     let wasStreaming = false;
 
     function isTemporary(value) {
@@ -40,15 +50,12 @@ function startChatGPTAdapter(controller, initialToken) {
             value.startsWith("/c/local-chatgpt");
     }
 
-    function rememberRoot(route, root) {
-        if (!root || isTemporary(route)) return;
+    function getRouteId(value) {
+        return decodeURIComponent(value.split("/c/")[1] || "");
+    }
 
-        conversationRoots.set(route, {
-            element: root,
-            nativeId: root.getAttribute(
-                "data-chatgpt-conversation-selection-target"
-            )
-        });
+    function getNativeId(root) {
+        return root.getAttribute(ROOT_ATTRIBUTE);
     }
 
     function getStopButton() {
@@ -64,77 +71,122 @@ function startChatGPTAdapter(controller, initialToken) {
         });
     }
 
-    function getConversationRoot() {
-        const id = decodeURIComponent(
-            location.pathname.split("/c/")[1] || ""
-        );
+    function isRendered(root) {
+        if (root.closest('[hidden], [inert], [aria-hidden="true"]')) {
+            return false;
+        }
 
-        const roots = Array.from(
+        const rect = root.getBoundingClientRect();
+
+        return rect.width > 0 && rect.height > 0;
+    }
+
+    function getRenderedRoots() {
+        return Array.from(
             document.querySelectorAll(ROOT_SELECTOR)
-        ).filter(root =>
-            !root.closest('[hidden], [inert], [aria-hidden="true"]') && root.getBoundingClientRect().width > 0 && root.getBoundingClientRect().height > 0
-        );
+        ).filter(isRendered);
+    }
 
-        const exact = roots.find(root =>
-            id && root.getAttribute(
-                "data-chatgpt-conversation-selection-target"
-            ) === id
-        );
+    function isStale(root) {
+        if (!staleRoot || root !== staleRoot.element) return false;
 
-        if (exact) {
-            temporaryRoot = exact;
-            temporaryRootPath = location.pathname;
+        const nativeId = getNativeId(root);
 
-            rememberRoot(location.pathname, exact);
+        return nativeId === staleRoot.nativeId &&
+            nativeId !== getRouteId(location.pathname) &&
+            location.pathname !== staleRoot.path;
+    }
 
-            return exact;
-        }
+    // ChatGPT keeps the native root ID of a new chat (local-chatgpt-...)
+    // after the URL becomes a saved route, so the displayed root is the
+    // reliable signal. Ambiguity fails closed.
+    function getConversationRoot() {
+        const roots = getRenderedRoots();
+        let root = null;
 
-        const remembered = conversationRoots.get(
-            location.pathname
-        );
-
-        if (remembered) {
-            const rememberedRoot = remembered.element;
-
-            if (
-                rememberedRoot.isConnected &&
-                roots.includes(rememberedRoot) &&
-                rememberedRoot.getAttribute(
-                    "data-chatgpt-conversation-selection-target"
-                ) === remembered.nativeId
-            ) {
-                temporaryRoot = rememberedRoot;
-                temporaryRootPath = location.pathname;
-
-                return rememberedRoot;
-            }
-
-            conversationRoots.delete(location.pathname);
-        }
-
-        if (isTemporary(location.pathname)) {
-            const localRoots = roots.filter(root =>
-                root.getAttribute(
-                    "data-chatgpt-conversation-selection-target"
-                )?.startsWith("local-chatgpt")
+        if (roots.length === 1) {
+            root = roots[0];
+        } else if (roots.length > 1) {
+            const routeId = getRouteId(location.pathname);
+            const exact = roots.filter(candidate =>
+                routeId && getNativeId(candidate) === routeId
             );
 
-            if (localRoots.length === 1) {
-                temporaryRoot = localRoots[0];
-                temporaryRootPath = location.pathname;
-
-                return temporaryRoot;
-            }
+            if (exact.length === 1) root = exact[0];
         }
 
-        return null;
+        return root && !isStale(root) ? root : null;
+    }
+
+    // Counts only: no conversation IDs or text.
+    function reportRootState(root) {
+        let summary = "";
+
+        if (!root) {
+            const ids = Array.from(
+                document.querySelectorAll(ROOT_SELECTOR)
+            ).map(getNativeId);
+
+            const local = ids.filter(id =>
+                id?.startsWith("local-chatgpt")
+            ).length;
+
+            const unknown = ids.filter(id => !id).length;
+
+            summary = "conversation root unresolved: " +
+                `roots=${ids.length} ` +
+                `rendered=${getRenderedRoots().length} ` +
+                `local=${local} ` +
+                `saved=${ids.length - local - unknown} ` +
+                `unknown=${unknown} ` +
+                `staleGuard=${Boolean(staleRoot)}`;
+        }
+
+        if (summary !== lastDiagnostic) {
+            lastDiagnostic = summary;
+
+            if (summary) console.debug("BeSafe adapter", summary);
+        }
+    }
+
+    function trackRoot() {
+        const root = getConversationRoot();
+
+        if (root) {
+            staleRoot = null;
+            lastRoot = root;
+            lastRootPath = location.pathname;
+            lastRootNativeId = getNativeId(root);
+        }
+
+        reportRootState(root);
+
+        return root;
     }
 
     function getReplies(root = getConversationRoot()) {
         return root
             ? [...root.querySelectorAll(REPLY_SELECTOR)]
             : [];
+    }
+
+    // Replies after the last user message, in document order.
+    function getLatestReplies(root) {
+        const elements = [...root.querySelectorAll(
+            `${USER_SELECTOR}, ${REPLY_SELECTOR}`
+        )];
+
+        let lastUser = -1;
+
+        elements.forEach((element, index) => {
+            if (element.matches(USER_SELECTOR)) lastUser = index;
+        });
+
+        if (lastUser < 0) return [];
+
+        return elements
+            .slice(lastUser + 1)
+            .filter(element => element.matches(REPLY_SELECTOR));
     }
 
     function getReplyText(reply) {
@@ -153,13 +205,18 @@ function startChatGPTAdapter(controller, initialToken) {
             .join("\n");
     }
 
-    function snapshotReplies() {
+    function snapshotReplies(root = getConversationRoot()) {
         return new Map(
-            getReplies().map(reply => [
+            getReplies(root).map(reply => [
                 reply,
                 getReplyText(reply)
             ])
         );
+    }
+
+    function refreshBaseline() {
+        previousRepliesRoot = getConversationRoot();
+        previousReplies = snapshotReplies(previousRepliesRoot);
     }
 
     function getMessages(root) {
@@ -271,6 +328,8 @@ function startChatGPTAdapter(controller, initialToken) {
             return false;
         }
 
+        if (work.root && work.root !== root) return false;
+
         if (work.reply && work.reply !== reply) {
             if (work.reply.isConnected) return false;
 
@@ -283,12 +342,15 @@ function startChatGPTAdapter(controller, initialToken) {
             reply.setAttribute(ID_ATTRIBUTE, work.id);
         }
 
+        work.root = root;
         work.reply = reply;
 
         return true;
     }
 
-    function startResponse(retryTarget = null) {
+    // previousText: the reviewed text of retryTarget, when its content was
+    // replaced in place without a Retry click.
+    function startResponse(retryTarget = null, previousText = undefined) {
         const replacesResponseId =
             retryTarget?.getAttribute(ID_ATTRIBUTE) || undefined;
 
@@ -296,15 +358,22 @@ function startChatGPTAdapter(controller, initialToken) {
             controller.onResponseCancelled(active.id);
         }
 
+        const root = retryTarget ? getConversationRoot() : null;
+
         active = {
             id: crypto.randomUUID(),
             token: currentToken,
-            root: getConversationRoot(),
+            // Bound when the reply is first tagged.
+            root: null,
             reply: null,
             retryTarget,
             baseline: retryTarget
-                ? snapshotReplies()
+                ? snapshotReplies(root)
                 : new Map(previousReplies),
+            baselineRoot: retryTarget
+                ? root
+                : previousRepliesRoot,
+            rebaselined: false,
             startedAt: Date.now(),
             sawStreaming: false,
             freshContent: false,
@@ -313,6 +382,10 @@ function startChatGPTAdapter(controller, initialToken) {
             stableAt: null,
             candidate: null
         };
+
+        if (retryTarget && previousText !== undefined) {
+            active.baseline.set(retryTarget, previousText);
+        }
 
         if (retryTarget) {
             retryTarget.removeAttribute(APPROVED_ATTRIBUTE);
@@ -329,6 +402,53 @@ function startChatGPTAdapter(controller, initialToken) {
         }
     }
 
+    // Approval covers only the text that was reviewed. ChatGPT can swap
+    // other text into the same container (version arrows, edits), so
+    // revoke approval synchronously, before the next paint.
+    const approvedText = new WeakMap();
+
+    function guardApproval(reply) {
+        if (reply.getAttribute(APPROVED_ATTRIBUTE) !== "true") {
+            approvedText.delete(reply);
+            return;
+        }
+
+        const id = reply.getAttribute(ID_ATTRIBUTE);
+        const text = getReplyText(reply);
+        const record = approvedText.get(reply);
+
+        if (!record || record.id !== id) {
+            approvedText.set(reply, { id, text });
+            return;
+        }
+
+        if (record.text === text) return;
+
+        reply.removeAttribute(APPROVED_ATTRIBUTE);
+        approvedText.delete(reply);
+
+        // Review the newly shown text, unless another reply is in progress.
+        if (!active && getConversationRoot()?.contains(reply)) {
+            startResponse(reply, record.text);
+        }
+    }
+
+    const approvalObserver = new MutationObserver(mutations => {
+        const replies = new Set();
+
+        for (const mutation of mutations) {
+            const node = mutation.target.nodeType === 1
+                ? mutation.target
+                : mutation.target.parentElement;
+
+            const reply = node?.closest(REPLY_SELECTOR);
+
+            if (reply) replies.add(reply);
+        }
+
+        for (const reply of replies) guardApproval(reply);
+    });
+
     function findActiveReply(work) {
         const root = getConversationRoot();
 
@@ -340,13 +460,28 @@ function startChatGPTAdapter(controller, initialToken) {
             return null;
         }
 
-        work.root = root;
-
         if (work.reply && root.contains(work.reply)) {
             return work.reply;
         }
 
-        const replies = getReplies(root);
+        // A baseline from another root (or none) cannot tell existing
+        // replies from new ones. Start over against this root.
+        if (work.baselineRoot !== root) {
+            work.baseline = snapshotReplies(root);
+            work.baselineRoot = root;
+            work.rebaselined = true;
+            return null;
+        }
+
+        let replies = getReplies(root);
+
+        if (work.rebaselined) {
+            const latest = getLatestReplies(root);
+
+            replies = replies.filter(reply =>
+                latest.includes(reply)
+            );
+        }
 
         const newReplies = replies.filter(reply =>
             !work.baseline.has(reply)
@@ -371,58 +506,54 @@ function startChatGPTAdapter(controller, initialToken) {
     }
 
     function handleNavigation() {
+        const previousPath = path;
         const nextPath = location.pathname;
 
-        if (nextPath === path) return;
-
-        const previousRoot = active?.root || temporaryRoot;
-
-        const roots = [...document.querySelectorAll(ROOT_SELECTOR)]
-            .filter(root =>
-                !root.closest('[hidden], [inert], [aria-hidden="true"]') && root.getBoundingClientRect().width > 0 && root.getBoundingClientRect().height > 0
-            );
-
-        const nextId = decodeURIComponent(
-            nextPath.split("/c/")[1] || ""
-        );
-
-        const exact = roots.find(root =>
-            root.getAttribute(
-                "data-chatgpt-conversation-selection-target"
-            ) === nextId
-        );
-
-        const remembered = conversationRoots.get(nextPath);
-
-        const sameNewConversation =
-            isTemporary(path) &&
-            nextPath.startsWith("/c/") &&
-            previousRoot &&
-            previousRoot.isConnected &&
-            roots.length === 1 &&
-            roots[0] === previousRoot &&
-            (!exact || exact === previousRoot) &&
-            (!remembered || remembered.element === previousRoot);
+        if (nextPath === previousPath) return;
 
         path = nextPath;
 
-        if (sameNewConversation) {
-            temporaryRoot = previousRoot;
-            temporaryRootPath = nextPath;
+        // A temporary route becoming a saved route continues the same
+        // conversation only if the same root element is still displayed.
+        const previousRoot =
+            lastRoot?.isConnected && lastRootPath === previousPath
+                ? lastRoot
+                : null;
 
-            rememberRoot(nextPath, previousRoot);
+        if (previousRoot &&
+            isTemporary(previousPath) &&
+            nextPath.startsWith("/c/") &&
+            getConversationRoot() === previousRoot) {
 
-            return;
+            const nativeId = getNativeId(previousRoot);
+
+            if (nativeId === lastRootNativeId ||
+                nativeId === getRouteId(nextPath)) {
+
+                lastRootPath = nextPath;
+                lastRootNativeId = nativeId;
+
+                return;
+            }
+        }
+
+        if (lastRoot?.isConnected) {
+            staleRoot = {
+                element: lastRoot,
+                nativeId: getNativeId(lastRoot),
+                path: lastRootPath
+            };
         }
 
         active = null;
         menuTarget = null;
-        temporaryRoot = null;
-        temporaryRootPath = null;
+        lastRoot = null;
+        lastRootPath = null;
+        lastRootNativeId = null;
 
         currentToken = controller.onConversationChange();
 
-        previousReplies = snapshotReplies();
+        refreshBaseline();
 
         wasStreaming = false;
     }
@@ -475,7 +606,11 @@ function startChatGPTAdapter(controller, initialToken) {
             if (!reply || !root?.contains(reply)) {
 
                 // Fail closed if the target cannot be identified.
-                for (const item of getReplies(root)) {
+                const replies = root
+                    ? getReplies(root)
+                    : [...document.querySelectorAll(REPLY_SELECTOR)];
+
+                for (const item of replies) {
                     item.removeAttribute(APPROVED_ATTRIBUTE);
                 }
 
@@ -504,6 +639,7 @@ function startChatGPTAdapter(controller, initialToken) {
 
     function monitor() {
         handleNavigation();
+        trackRoot();
 
         const streaming = Boolean(getStopButton());
         const now = Date.now();
@@ -515,7 +651,7 @@ function startChatGPTAdapter(controller, initialToken) {
         wasStreaming = streaming;
 
         if (!active) {
-            previousReplies = snapshotReplies();
+            refreshBaseline();
             return;
         }
 
@@ -549,7 +685,7 @@ function startChatGPTAdapter(controller, initialToken) {
         if (isCancelled(work)) {
             active = null;
             controller.onResponseCancelled(work.id);
-            previousReplies = snapshotReplies();
+            refreshBaseline();
             return;
         }
 
@@ -580,7 +716,7 @@ function startChatGPTAdapter(controller, initialToken) {
 
             if (now - work.stableAt >= SETTLE_TIME) {
                 active = null;
-                previousReplies = snapshotReplies();
+                refreshBaseline();
 
                 Promise.resolve()
                     .then(() => {
@@ -607,36 +743,79 @@ function startChatGPTAdapter(controller, initialToken) {
         if (now - work.endedAt >= EXTRACTION_TIMEOUT) {
             active = null;
             controller.onResponseError(work.id);
-            previousReplies = snapshotReplies();
+            refreshBaseline();
         }
     }
 
-    // Thinking selectors still require browser verification.
-    // Do not hide broad activity containers.
+    // Visible generation activity, verified from live DOM structure:
+    // - [data-response-starting]: role="status" indicator while the
+    //   response starts, outside the reply container.
+    // - div siblings after the reply container: transient activity shown
+    //   during generation, removed before the final answer is displayed.
+    // [data-spacing="activity"] is not used: it wraps question and answer.
+    const MESSAGE_SELECTOR =
+        `${USER_SELECTOR}, ${ASSISTANT_SELECTOR}, ${REPLY_SELECTOR}`;
+
     function getThinkingElements() {
-        return [];
+        const root = getConversationRoot();
+
+        if (!root) return [];
+
+        const candidates = [
+            ...root.querySelectorAll("[data-response-starting]")
+        ];
+
+        for (const reply of getReplies(root)) {
+            const siblings = Array.from(
+                reply.parentElement?.children ?? []
+            );
+
+            candidates.push(
+                ...siblings
+                    .slice(siblings.indexOf(reply) + 1)
+                    .filter(element => element.tagName === "DIV")
+            );
+        }
+
+        // Never return question or answer content.
+        return candidates.filter(element =>
+            !element.matches(MESSAGE_SELECTOR) &&
+            !element.querySelector(MESSAGE_SELECTOR)
+        );
     }
 
-    previousReplies = snapshotReplies();
+    trackRoot();
+    refreshBaseline();
 
     document.addEventListener("click", handleClick, true);
+
+    approvalObserver.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [APPROVED_ATTRIBUTE]
+    });
 
     const timer = setInterval(monitor, CHECK_INTERVAL);
 
     function stopAdapter() {
         clearInterval(timer);
+        approvalObserver.disconnect();
 
         document.removeEventListener(
             "click", handleClick, true
         );
 
         active = null;
-        temporaryRoot = null;
-        temporaryRootPath = null;
         menuTarget = null;
+        lastRoot = null;
+        lastRootPath = null;
+        lastRootNativeId = null;
+        staleRoot = null;
+        previousRepliesRoot = null;
 
         previousReplies.clear();
-        conversationRoots.clear();
     }
 
     stopAdapter.getThinkingElements = getThinkingElements;
