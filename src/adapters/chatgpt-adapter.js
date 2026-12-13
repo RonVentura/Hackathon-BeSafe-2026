@@ -1,11 +1,11 @@
 ﻿
-// ChatGPT Adapter
+// ChatGPT Adapter - Shared Controller Integration
 
-function startChatGPTAdapter(controller) {
+function startChatGPTAdapter(controller, initialToken) {
 
     const CHECK_INTERVAL = 300;
     const HISTORY_LIMIT = 6;
-    const EXTRACTION_TIMEOUT = 5000;
+    const EXTRACTION_TIMEOUT = 8000;
     const SETTLE_TIME = 900;
 
     const USER_SELECTOR =
@@ -17,13 +17,38 @@ function startChatGPTAdapter(controller) {
     const ROOT_SELECTOR =
         '[data-chatgpt-conversation-selection-target]';
 
+    const REPLY_SELECTOR =
+        '[data-chatgpt-assistant-response]';
+
+    const ID_ATTRIBUTE = "data-besafe-response-id";
+    const APPROVED_ATTRIBUTE = "data-besafe-approved";
+
+    let currentToken = initialToken;
     let path = location.pathname;
     let active = null;
     let temporaryRoot = null;
+    let temporaryRootPath = null;
+
+    const conversationRoots = new Map();
+
+    let menuTarget = null;
+    let previousReplies = new Map();
+    let wasStreaming = false;
 
     function isTemporary(value) {
         return value === "/" ||
             value.startsWith("/c/local-chatgpt");
+    }
+
+    function rememberRoot(route, root) {
+        if (!root || isTemporary(route)) return;
+
+        conversationRoots.set(route, {
+            element: root,
+            nativeId: root.getAttribute(
+                "data-chatgpt-conversation-selection-target"
+            )
+        });
     }
 
     function getStopButton() {
@@ -40,7 +65,6 @@ function startChatGPTAdapter(controller) {
     }
 
     function getConversationRoot() {
-
         const id = decodeURIComponent(
             location.pathname.split("/c/")[1] || ""
         );
@@ -48,7 +72,7 @@ function startChatGPTAdapter(controller) {
         const roots = Array.from(
             document.querySelectorAll(ROOT_SELECTOR)
         ).filter(root =>
-            !root.closest('[hidden], [inert], [aria-hidden="true"]')
+            !root.closest('[hidden], [inert], [aria-hidden="true"]') && root.getBoundingClientRect().width > 0 && root.getBoundingClientRect().height > 0
         );
 
         const exact = roots.find(root =>
@@ -59,18 +83,34 @@ function startChatGPTAdapter(controller) {
 
         if (exact) {
             temporaryRoot = exact;
+            temporaryRootPath = location.pathname;
+
+            rememberRoot(location.pathname, exact);
+
             return exact;
         }
 
-        if (
-            active &&
-            temporaryRoot?.isConnected &&
-            roots.includes(temporaryRoot) &&
-            temporaryRoot.getAttribute(
-                "data-chatgpt-conversation-selection-target"
-            )?.startsWith("local-chatgpt")
-        ) {
-            return temporaryRoot;
+        const remembered = conversationRoots.get(
+            location.pathname
+        );
+
+        if (remembered) {
+            const rememberedRoot = remembered.element;
+
+            if (
+                rememberedRoot.isConnected &&
+                roots.includes(rememberedRoot) &&
+                rememberedRoot.getAttribute(
+                    "data-chatgpt-conversation-selection-target"
+                ) === remembered.nativeId
+            ) {
+                temporaryRoot = rememberedRoot;
+                temporaryRootPath = location.pathname;
+
+                return rememberedRoot;
+            }
+
+            conversationRoots.delete(location.pathname);
         }
 
         if (isTemporary(location.pathname)) {
@@ -82,6 +122,8 @@ function startChatGPTAdapter(controller) {
 
             if (localRoots.length === 1) {
                 temporaryRoot = localRoots[0];
+                temporaryRootPath = location.pathname;
+
                 return temporaryRoot;
             }
         }
@@ -89,10 +131,38 @@ function startChatGPTAdapter(controller) {
         return null;
     }
 
-    function getMessages() {
+    function getReplies(root = getConversationRoot()) {
+        return root
+            ? [...root.querySelectorAll(REPLY_SELECTOR)]
+            : [];
+    }
 
-        const root = getConversationRoot();
+    function getReplyText(reply) {
+        const elements = [
+            ...reply.querySelectorAll(ASSISTANT_SELECTOR)
+        ];
 
+        return elements
+            .filter(element =>
+                !elements.some(other =>
+                    other !== element && other.contains(element)
+                )
+            )
+            .map(element => element.textContent.trim())
+            .filter(Boolean)
+            .join("\n");
+    }
+
+    function snapshotReplies() {
+        return new Map(
+            getReplies().map(reply => [
+                reply,
+                getReplyText(reply)
+            ])
+        );
+    }
+
+    function getMessages(root) {
         if (!root) return [];
 
         const elements = Array.from(root.querySelectorAll(
@@ -102,7 +172,6 @@ function startChatGPTAdapter(controller) {
         const messages = [];
 
         for (const element of elements) {
-
             const role = element.matches(USER_SELECTOR)
                 ? "user"
                 : "assistant";
@@ -112,7 +181,6 @@ function startChatGPTAdapter(controller) {
             if (!content) continue;
 
             if (role === "assistant") {
-
                 const id = element.getAttribute(
                     "data-dil-source-message-id"
                 );
@@ -138,7 +206,6 @@ function startChatGPTAdapter(controller) {
                 });
 
             } else {
-
                 messages.push({
                     role, content, element
                 });
@@ -148,29 +215,44 @@ function startChatGPTAdapter(controller) {
         return messages;
     }
 
-    function getInput() {
+    function getInput(work) {
+        const root = getConversationRoot();
 
-        const messages = getMessages();
+        if (!root ||
+            work.token !== currentToken ||
+            !work.reply ||
+            !root.contains(work.reply) ||
+            work.reply.getAttribute(ID_ATTRIBUTE) !== work.id) {
+            return null;
+        }
 
-        const questionIndex = messages.findLastIndex(
-            message => message.role === "user"
+        const messages = getMessages(root);
+
+        const answerIndex = messages.findIndex(message =>
+            message.role === "assistant" &&
+            work.reply.contains(message.element)
         );
+
+        if (answerIndex < 0) return null;
+
+        let questionIndex = -1;
+
+        for (let i = answerIndex - 1; i >= 0; i--) {
+            if (messages[i].role === "user") {
+                questionIndex = i;
+                break;
+            }
+        }
 
         if (questionIndex < 0) return null;
 
-        const question = messages[questionIndex];
+        const response = getReplyText(work.reply);
 
-        const answers = messages
-            .slice(questionIndex + 1)
-            .filter(message => message.role === "assistant");
-
-        if (!answers.length) return null;
+        if (!response) return null;
 
         return {
-            question: question.content,
-            response: answers.map(
-                message => message.content
-            ).join("\n"),
+            question: messages[questionIndex].content,
+            response,
             history: messages
                 .slice(0, questionIndex)
                 .slice(-HISTORY_LIMIT)
@@ -180,189 +262,368 @@ function startChatGPTAdapter(controller) {
         };
     }
 
-    function getThinkingElements() {
-
+    function tagReply(work, reply) {
         const root = getConversationRoot();
 
-        if (!root) return [];
-
-        const turns = root.querySelectorAll(
-            '[data-turn-key]'
-        );
-
-        const latest = turns[turns.length - 1];
-
-        if (!latest) return [];
-
-        const activities = latest.querySelectorAll(
-            '[data-spacing="activity"]'
-        );
-
-        const elements = [];
-
-        for (const activity of activities) {
-
-            for (const child of activity.children) {
-
-                const containsMessage =
-                    child.matches(USER_SELECTOR) ||
-                    child.matches(ASSISTANT_SELECTOR) ||
-                    child.querySelector(USER_SELECTOR) ||
-                    child.querySelector(ASSISTANT_SELECTOR);
-
-                if (!containsMessage) {
-                    elements.push(child);
-                }
-            }
+        if (!root ||
+            work.token !== currentToken ||
+            !root.contains(reply)) {
+            return false;
         }
 
-        return elements;
+        if (work.reply && work.reply !== reply) {
+            if (work.reply.isConnected) return false;
+
+            work.reply.removeAttribute(APPROVED_ATTRIBUTE);
+            work.reply.removeAttribute(ID_ATTRIBUTE);
+        }
+
+        if (reply.getAttribute(ID_ATTRIBUTE) !== work.id) {
+            reply.removeAttribute(APPROVED_ATTRIBUTE);
+            reply.setAttribute(ID_ATTRIBUTE, work.id);
+        }
+
+        work.reply = reply;
+
+        return true;
     }
 
-    function isCancelled() {
+    function startResponse(retryTarget = null) {
+        const replacesResponseId =
+            retryTarget?.getAttribute(ID_ATTRIBUTE) || undefined;
 
-        if (active?.cancelled) return true;
+        if (active) {
+            controller.onResponseCancelled(active.id);
+        }
 
-        const root = getConversationRoot();
+        active = {
+            id: crypto.randomUUID(),
+            token: currentToken,
+            root: getConversationRoot(),
+            reply: null,
+            retryTarget,
+            baseline: retryTarget
+                ? snapshotReplies()
+                : new Map(previousReplies),
+            startedAt: Date.now(),
+            sawStreaming: false,
+            freshContent: false,
+            cancelled: false,
+            endedAt: null,
+            stableAt: null,
+            candidate: null
+        };
 
-        if (!root) return false;
+        if (retryTarget) {
+            retryTarget.removeAttribute(APPROVED_ATTRIBUTE);
+        }
 
-        const turns = root.querySelectorAll(
-            '[data-turn-key]'
+        controller.onResponseStart(
+            active.token,
+            active.id,
+            replacesResponseId
         );
 
-        const latest = turns[turns.length - 1];
+        if (retryTarget) {
+            tagReply(active, retryTarget);
+        }
+    }
 
-        return Boolean(latest?.querySelector(
-            '[data-talvt-turn-state="cancelled"]'
-        ));
+    function findActiveReply(work) {
+        const root = getConversationRoot();
+
+        if (!root || work.token !== currentToken) {
+            return null;
+        }
+
+        if (work.root && work.root !== root) {
+            return null;
+        }
+
+        work.root = root;
+
+        if (work.reply && root.contains(work.reply)) {
+            return work.reply;
+        }
+
+        const replies = getReplies(root);
+
+        const newReplies = replies.filter(reply =>
+            !work.baseline.has(reply)
+        );
+
+        if (newReplies.length === 1) {
+            return newReplies[0];
+        }
+
+        if (newReplies.length > 1) {
+            return null;
+        }
+
+        const changedReplies = replies.filter(reply =>
+            work.baseline.has(reply) &&
+            getReplyText(reply) !== work.baseline.get(reply)
+        );
+
+        return changedReplies.length === 1
+            ? changedReplies[0]
+            : null;
     }
 
     function handleNavigation() {
-
         const nextPath = location.pathname;
 
         if (nextPath === path) return;
 
+        const previousRoot = active?.root || temporaryRoot;
+
+        const roots = [...document.querySelectorAll(ROOT_SELECTOR)]
+            .filter(root =>
+                !root.closest('[hidden], [inert], [aria-hidden="true"]') && root.getBoundingClientRect().width > 0 && root.getBoundingClientRect().height > 0
+            );
+
+        const nextId = decodeURIComponent(
+            nextPath.split("/c/")[1] || ""
+        );
+
+        const exact = roots.find(root =>
+            root.getAttribute(
+                "data-chatgpt-conversation-selection-target"
+            ) === nextId
+        );
+
+        const remembered = conversationRoots.get(nextPath);
+
         const sameNewConversation =
             isTemporary(path) &&
             nextPath.startsWith("/c/") &&
-            active !== null;
+            previousRoot &&
+            previousRoot.isConnected &&
+            roots.length === 1 &&
+            roots[0] === previousRoot &&
+            (!exact || exact === previousRoot) &&
+            (!remembered || remembered.element === previousRoot);
 
         path = nextPath;
 
-        if (!sameNewConversation) {
-            active = null;
-            temporaryRoot = null;
-            controller.onConversationChange();
+        if (sameNewConversation) {
+            temporaryRoot = previousRoot;
+            temporaryRootPath = nextPath;
+
+            rememberRoot(nextPath, previousRoot);
+
+            return;
         }
+
+        active = null;
+        menuTarget = null;
+        temporaryRoot = null;
+        temporaryRootPath = null;
+
+        currentToken = controller.onConversationChange();
+
+        previousReplies = snapshotReplies();
+
+        wasStreaming = false;
+    }
+
+    function isCancelled(work) {
+        if (work.cancelled) return true;
+
+        const turn = work.reply?.closest("[data-turn-key]");
+
+        return Boolean(
+            turn?.matches('[data-talvt-turn-state="cancelled"]') ||
+            turn?.querySelector(
+                '[data-talvt-turn-state="cancelled"]'
+            )
+        );
     }
 
     function handleClick(event) {
+        handleNavigation();
 
-        const button = getStopButton();
+        if (!(event.target instanceof Element)) return;
 
-        if (active && button?.contains(event.target)) {
+        const target = event.target;
+        const button = target.closest("button");
+        const menuItem = target.closest('[role="menuitem"]');
+
+        if (button?.getAttribute("aria-label") === "More actions") {
+            const turn = button.closest("[data-turn-key]");
+            const replies = turn
+                ? [...turn.querySelectorAll(REPLY_SELECTOR)]
+                : [];
+
+            menuTarget = replies.length === 1
+                ? replies[0]
+                : null;
+
+            return;
+        }
+
+        if (menuItem &&
+            /^(retry|regenerate|try again)$/i.test(
+                menuItem.textContent.trim()
+            )) {
+
+            const root = getConversationRoot();
+            const reply = menuTarget;
+
+            menuTarget = null;
+
+            if (!reply || !root?.contains(reply)) {
+
+                // Fail closed if the target cannot be identified.
+                for (const item of getReplies(root)) {
+                    item.removeAttribute(APPROVED_ATTRIBUTE);
+                }
+
+                event.preventDefault();
+                event.stopImmediatePropagation();
+
+                console.debug(
+                    "BeSafe: Retry target could not be identified"
+                );
+
+                return;
+            }
+
+            startResponse(reply);
+            return;
+        }
+
+        const stopButton = getStopButton();
+
+        if (active && stopButton?.contains(target)) {
             active.cancelled = true;
         }
+
+        menuTarget = null;
     }
 
     function monitor() {
-
         handleNavigation();
 
         const streaming = Boolean(getStopButton());
         const now = Date.now();
 
+        if (streaming && !wasStreaming && !active) {
+            startResponse();
+        }
+
+        wasStreaming = streaming;
+
+        if (!active) {
+            previousReplies = snapshotReplies();
+            return;
+        }
+
+        const work = active;
+
+        if (work.token !== currentToken) {
+            active = null;
+            return;
+        }
+
+        const reply = findActiveReply(work);
+
+        if (reply && tagReply(work, reply)) {
+            const text = getReplyText(reply);
+
+            if (text &&
+                (!work.baseline.has(reply) ||
+                text !== work.baseline.get(reply))) {
+                work.freshContent = true;
+            }
+        }
+
         if (streaming) {
+            work.sawStreaming = true;
+            work.endedAt = null;
+            work.stableAt = null;
+            work.candidate = null;
+            return;
+        }
 
-            if (!active) {
+        if (isCancelled(work)) {
+            active = null;
+            controller.onResponseCancelled(work.id);
+            previousReplies = snapshotReplies();
+            return;
+        }
 
-                active = {
-                    id: crypto.randomUUID(),
-                    cancelled: false,
-                    endedAt: null,
-                    stableAt: null,
-                    candidate: null
-                };
-
-                controller.onResponseStart(active.id);
+        if (!work.sawStreaming && !work.freshContent) {
+            if (now - work.startedAt >= EXTRACTION_TIMEOUT) {
+                active = null;
+                controller.onResponseError(work.id);
             }
 
-            active.endedAt = null;
-            active.stableAt = null;
-            active.candidate = null;
-
-            getConversationRoot();
-
             return;
         }
 
-        if (!active) return;
-
-        if (active.endedAt === null) {
-            active.endedAt = now;
+        if (work.endedAt === null) {
+            work.endedAt = now;
         }
 
-        if (isCancelled()) {
-
-            const id = active.id;
-            active = null;
-
-            controller.onResponseCancelled(id);
-
-            return;
-        }
-
-        const input = getInput();
+        const input = work.freshContent
+            ? getInput(work)
+            : null;
 
         if (input?.question && input?.response) {
-
             const candidate = JSON.stringify(input);
 
-            if (candidate !== active.candidate) {
-
-                active.candidate = candidate;
-                active.stableAt = now;
+            if (candidate !== work.candidate) {
+                work.candidate = candidate;
+                work.stableAt = now;
             }
 
-            if (now - active.stableAt >= SETTLE_TIME) {
-
-                const id = active.id;
+            if (now - work.stableAt >= SETTLE_TIME) {
                 active = null;
+                previousReplies = snapshotReplies();
 
                 Promise.resolve()
-                    .then(() =>
-                        controller.onResponseComplete(id, input)
-                    )
-                    .catch(() =>
-                        controller.onResponseError(id)
-                    );
+                    .then(() => {
+                        if (work.token === currentToken) {
+                            return controller.onResponseComplete(
+                                work.id,
+                                input
+                            );
+                        }
+                    })
+                    .catch(() => {
+                        if (work.token === currentToken) {
+                            controller.onResponseError(work.id);
+                        }
+                    });
 
                 return;
             }
-
         } else {
-
-            active.candidate = null;
-            active.stableAt = null;
+            work.candidate = null;
+            work.stableAt = null;
         }
 
-        if (now - active.endedAt >= EXTRACTION_TIMEOUT) {
-
-            const id = active.id;
+        if (now - work.endedAt >= EXTRACTION_TIMEOUT) {
             active = null;
-
-            controller.onResponseError(id);
+            controller.onResponseError(work.id);
+            previousReplies = snapshotReplies();
         }
     }
+
+    // Thinking selectors still require browser verification.
+    // Do not hide broad activity containers.
+    function getThinkingElements() {
+        return [];
+    }
+
+    previousReplies = snapshotReplies();
 
     document.addEventListener("click", handleClick, true);
 
     const timer = setInterval(monitor, CHECK_INTERVAL);
 
     function stopAdapter() {
-
         clearInterval(timer);
 
         document.removeEventListener(
@@ -371,9 +632,15 @@ function startChatGPTAdapter(controller) {
 
         active = null;
         temporaryRoot = null;
+        temporaryRootPath = null;
+        menuTarget = null;
+
+        previousReplies.clear();
+        conversationRoots.clear();
     }
 
     stopAdapter.getThinkingElements = getThinkingElements;
 
     return stopAdapter;
 }
+
