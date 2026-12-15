@@ -1,0 +1,6 @@
+/* Synthetic harness selectors. These are deliberately scoped to the demo package. */
+.thinking-block,
+thinking-overlay,
+fieldset:has(#mock-mode) {
+  display: none !important;
+}

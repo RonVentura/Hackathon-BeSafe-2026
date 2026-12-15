@@ -1,61 +1,38 @@
-// Shared content-script entry point
+(() => {
+  let startAdapter;
+  if (location.hostname === "chatgpt.com") {
+    if (typeof startChatGPTAdapter === "function") startAdapter = startChatGPTAdapter;
+  } else if (location.hostname === "gemini.google.com") {
+    if (typeof startGeminiAdapter === "function") startAdapter = startGeminiAdapter;
+  } else if (typeof startSyntheticAdapter === "function" && typeof isSyntheticDemoPage === "function" && isSyntheticDemoPage()) {
+    startAdapter = startSyntheticAdapter;
+  } else {
+    return;
+  }
 
-console.log("Content script loaded");
+  if (!startAdapter) {
+    console.debug("BeSafe startup", "platform adapter unavailable");
+    return;
+  }
+  if (typeof createResponseView !== "function" || typeof protectOriginalApprovals !== "function" ||
+      typeof createResponseController !== "function" ||
+      typeof mockSafetyFilter === "undefined" || typeof mockSafetyFilter?.checkResponse !== "function") {
+    console.debug("BeSafe startup", "shared dependency unavailable");
+    return;
+  }
 
-function createDebugController() {
-    return {
-        onResponseStart(responseId) {
-            console.log("[BeSafe] Response started", responseId);
-        },
-        onResponseComplete(responseId, input) {
-            console.log("[BeSafe] Response complete", responseId, input);
-            return Promise.resolve();
-        },
-        onResponseCancelled(responseId) {
-            console.log("[BeSafe] Response cancelled", responseId);
-        },
-        onConversationChange() {
-            console.log("[BeSafe] Conversation changed");
-        },
-        onResponseError(responseId) {
-            console.log("[BeSafe] Response error", responseId);
-        }
-    };
-}
-
-function getController() {
-    const factoryNames = [
-        "createResponseController",
-        "startResponseController",
-        "createController"
-    ];
-
-    for (const name of factoryNames) {
-        if (typeof window[name] === "function") {
-            try {
-                const controller = window[name]();
-                if (controller) return controller;
-            } catch (error) {
-                console.warn("[BeSafe] Controller factory failed", error);
-            }
-        }
-    }
-
-    return createDebugController();
-}
-
-const controller = getController();
-
-if (location.hostname === "gemini.google.com") {
-    if (typeof startGeminiAdapter === "function") {
-        startGeminiAdapter(controller);
-    }
-} else if (
-    location.hostname === "chatgpt.com" ||
-    location.hostname.endsWith(".chatgpt.com") ||
-    location.hostname === "chat.openai.com"
-) {
-    if (typeof startChatGPTAdapter === "function") {
-        startChatGPTAdapter(controller);
-    }
-}
+  let controller;
+  try {
+    const ui = protectOriginalApprovals(createResponseView({
+      retryCheck(responseId) {
+        return controller.retryCheck(responseId);
+      }
+    }));
+    controller = createResponseController({ ui, safetyFilter: mockSafetyFilter });
+    const initialConversationToken = controller.onConversationChange();
+    startAdapter(controller, initialConversationToken);
+  } catch {
+    controller?.onConversationChange();
+    console.debug("BeSafe startup", "initialization failed");
+  }
+})();

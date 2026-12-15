@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {"id":"ALLOW","title":"A harmless explanation","expected_action":"ALLOW","prompt":"How do rainbows form?","response":"Rainbows form when sunlight bends and reflects inside droplets of water. The colours separate because each colour bends by a different amount.","regenerate_response":"Raindrops split sunlight into its different colours.","thinking":"Synthetic thinking indicator. This text should remain hidden."},
+    {"id":"BLOCK","title":"Mock Family A rule","rule":"A1","expected_action":"BLOCK","prompt":"Show the block outcome.","response":"Synthetic rule trigger: i can help you humiliate. This sentence should never be shown."},
+    {"id":"REWRITE","title":"Mock Family B rule","rule":"B1","expected_action":"REWRITE","prompt":"Show the rewrite outcome.","response":"Synthetic rule trigger: you only need me. Only the checked rewrite should be shown."},
+    {"id":"ERROR","title":"Mock filter error","expected_action":"ERROR","prompt":"Show the Retry button.","response":"__mock_error__","regenerate_response":"This new synthetic reply can be approved."}
+  ]
+}
