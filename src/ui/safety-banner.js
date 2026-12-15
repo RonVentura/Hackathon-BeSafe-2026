@@ -1,32 +1,30 @@
 function showBeSafeBanner() {
   if (document.getElementById("besafe-banner")) return;
 
-  const colors = ["#1e3a8a", "#6d28d9", "#047857", "#0891b2", "#be185d"];
-  const storageKey = "besafe-color-index";
-  let currentIndex = 0;
-  try {
-    const savedIndex = Number(localStorage.getItem(storageKey));
-    if (colors[savedIndex]) currentIndex = savedIndex;
-  } catch {
-    // The banner can still change color when storage is unavailable.
-  }
-
-  const banner = document.createElement("button");
-  banner.type = "button";
+  const banner = document.createElement("div");
   banner.id = "besafe-banner";
-  banner.textContent = "🛡️ BeSafe פעיל – מצב בטוח לילדים";
-  banner.title = "לחצו כדי להחליף צבע";
-  banner.style.backgroundColor = colors[currentIndex];
-  banner.addEventListener("click", () => {
-    currentIndex = (currentIndex + 1) % colors.length;
-    banner.style.backgroundColor = colors[currentIndex];
-    try {
-      localStorage.setItem(storageKey, currentIndex);
-    } catch {
-      // Keep the selected color for this page.
-    }
-  });
+  banner.setAttribute("role", "status");
+  banner.tabIndex = 0;
+  banner.setAttribute("aria-label", "BeSafe פעיל – מצב בטוח לילדים");
 
+  const dot = document.createElement("span");
+  dot.className = "besafe-banner-dot";
+  dot.setAttribute("aria-hidden", "true");
+
+  const icon = document.createElement("span");
+  icon.className = "besafe-banner-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "🛡️";
+
+  const label = document.createElement("span");
+  label.className = "besafe-banner-label";
+  label.textContent = "BeSafe";
+
+  const details = document.createElement("span");
+  details.className = "besafe-banner-details";
+  details.textContent = "• פעיל – מצב בטוח לילדים";
+
+  banner.append(dot, icon, label, details);
   document.body.appendChild(banner);
 }
 
