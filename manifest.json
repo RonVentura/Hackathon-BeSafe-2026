@@ -9,6 +9,13 @@
         "src/adapters/chatgpt-adapter.js",
         "src/content-script.js"
       ]
+    },
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": [
+        "src/adapters/gemini-adapter.js",
+        "src/content-script.js"
+      ]
     }
   ]
 }
