@@ -319,6 +319,44 @@ function startChatGPTAdapter(controller, initialToken) {
         };
     }
 
+    function isBoundRootActive(work) {
+        const root = getConversationRoot();
+
+        if (root) return root === work.root;
+
+        // A dialog can mark the page behind it aria-hidden or inert.
+        // The bound root still counts if it is displayed and no other
+        // root is. Anything else is ambiguous.
+        const rect = work.root?.getBoundingClientRect();
+
+        return Boolean(rect) &&
+            work.root.isConnected &&
+            rect.width > 0 && rect.height > 0 &&
+            !isStale(work.root) &&
+            getRenderedRoots().length === 0;
+    }
+
+    // Lets the controller confirm that the checked text is still the text
+    // in this exact reply. readText returns null for obsolete replies.
+    function createBinding(work) {
+        const { reply: element, id, token } = work;
+
+        return {
+            element,
+            readText() {
+                if (token !== currentToken ||
+                    !element.isConnected ||
+                    element.getAttribute(ID_ATTRIBUTE) !== id ||
+                    !work.root?.contains(element) ||
+                    !isBoundRootActive(work)) {
+                    return null;
+                }
+
+                return getReplyText(element) || null;
+            }
+        };
+    }
+
     function tagReply(work, reply) {
         const root = getConversationRoot();
 
@@ -408,22 +446,20 @@ function startChatGPTAdapter(controller, initialToken) {
     const approvedText = new WeakMap();
 
     function guardApproval(reply) {
-        if (reply.getAttribute(APPROVED_ATTRIBUTE) !== "true") {
-            approvedText.delete(reply);
-            return;
-        }
-
+        const approved =
+            reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
         const id = reply.getAttribute(ID_ATTRIBUTE);
         const text = getReplyText(reply);
         const record = approvedText.get(reply);
 
-        if (!record || record.id !== id) {
-            approvedText.set(reply, { id, text });
+        if (!record || record.id !== id || record.text === text) {
+            if (approved) approvedText.set(reply, { id, text });
+            else approvedText.delete(reply);
             return;
         }
 
-        if (record.text === text) return;
-
+        // The text changed. The shared approval guard may already have
+        // revoked approval, so do not rely on the marker here.
         reply.removeAttribute(APPROVED_ATTRIBUTE);
         approvedText.delete(reply);
 
@@ -571,6 +607,46 @@ function startChatGPTAdapter(controller, initialToken) {
         );
     }
 
+    function isReadAloud(control) {
+        return [
+            control.getAttribute("aria-label"),
+            control.getAttribute("data-testid"),
+            control.textContent
+        ].some(value =>
+            /read[\s_-]*aloud|voice-play/i.test(value || "")
+        );
+    }
+
+    // Replies a Read Aloud control could play. Menus render outside the
+    // turn, so use the open menu button. It is more reliable than
+    // menuTarget, which misses menus opened with the keyboard.
+    function getControlReplies(control) {
+        let turn = control.closest("[data-turn-key]");
+
+        if (!turn) {
+            const openTurns = Array.from(document.querySelectorAll(
+                'button[aria-expanded="true"]'
+            )).map(button =>
+                button.closest("[data-turn-key]")
+            ).filter(Boolean);
+
+            if (openTurns.length > 1) return [];
+
+            if (openTurns.length === 0) {
+                return menuTarget ? [menuTarget] : [];
+            }
+
+            turn = openTurns[0];
+        }
+
+        return [...turn.querySelectorAll(REPLY_SELECTOR)];
+    }
+
+    function isApproved(reply) {
+        return Boolean(reply.getAttribute(ID_ATTRIBUTE)) &&
+            reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
+    }
+
     function handleClick(event) {
         handleNavigation();
 
@@ -579,6 +655,25 @@ function startChatGPTAdapter(controller, initialToken) {
         const target = event.target;
         const button = target.closest("button");
         const menuItem = target.closest('[role="menuitem"]');
+        const control = menuItem ||
+            (button?.closest("[data-turn-key]") ? button : null);
+
+        // Read Aloud controls sit outside the hidden reply, so hiding the
+        // text does not disable them. Unknown targets fail closed.
+        if (control && isReadAloud(control)) {
+            const replies = getControlReplies(control);
+
+            if (!replies.length || !replies.every(isApproved)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+
+                console.debug(
+                    "BeSafe: Read Aloud blocked for an unapproved reply"
+                );
+
+                return;
+            }
+        }
 
         if (button?.getAttribute("aria-label") === "More actions") {
             const turn = button.closest("[data-turn-key]");
@@ -723,7 +818,8 @@ function startChatGPTAdapter(controller, initialToken) {
                         if (work.token === currentToken) {
                             return controller.onResponseComplete(
                                 work.id,
-                                input
+                                input,
+                                createBinding(work)
                             );
                         }
                     })
@@ -747,12 +843,10 @@ function startChatGPTAdapter(controller, initialToken) {
         }
     }
 
-    // Visible generation activity, verified from live DOM structure:
-    // - [data-response-starting]: role="status" indicator while the
-    //   response starts, outside the reply container.
-    // - div siblings after the reply container: transient activity shown
-    //   during generation, removed before the final answer is displayed.
-    // [data-spacing="activity"] is not used: it wraps question and answer.
+    // [data-response-starting] is the role="status" indicator shown while
+    // a response starts, outside the reply container.
+    // Elements after the reply are not used: BeSafe inserts its own cards
+    // there. [data-spacing="activity"] wraps question and answer.
     const MESSAGE_SELECTOR =
         `${USER_SELECTOR}, ${ASSISTANT_SELECTOR}, ${REPLY_SELECTOR}`;
 
@@ -761,24 +855,10 @@ function startChatGPTAdapter(controller, initialToken) {
 
         if (!root) return [];
 
-        const candidates = [
-            ...root.querySelectorAll("[data-response-starting]")
-        ];
-
-        for (const reply of getReplies(root)) {
-            const siblings = Array.from(
-                reply.parentElement?.children ?? []
-            );
-
-            candidates.push(
-                ...siblings
-                    .slice(siblings.indexOf(reply) + 1)
-                    .filter(element => element.tagName === "DIV")
-            );
-        }
-
         // Never return question or answer content.
-        return candidates.filter(element =>
+        return [
+            ...root.querySelectorAll("[data-response-starting]")
+        ].filter(element =>
             !element.matches(MESSAGE_SELECTOR) &&
             !element.querySelector(MESSAGE_SELECTOR)
         );
