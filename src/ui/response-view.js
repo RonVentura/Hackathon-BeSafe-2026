@@ -81,7 +81,6 @@ function createResponseView(controller) {
     attributes: true,
     attributeFilter: [BESAFE_RESPONSE_ID_ATTRIBUTE]
   });
-  showBeSafeBanner();
 
   return {
     hideResponse(responseId) {

@@ -10,14 +10,21 @@
     return;
   }
 
+  function showBanner(active) {
+    if (typeof showBeSafeBanner === "function") showBeSafeBanner(active);
+  }
+
   if (!startAdapter) {
     console.debug("BeSafe startup", "platform adapter unavailable");
+    showBanner(false);
     return;
   }
-  if (typeof createResponseView !== "function" || typeof protectOriginalApprovals !== "function" ||
+  if (typeof showBeSafeBanner !== "function" ||
+      typeof createResponseView !== "function" || typeof protectOriginalApprovals !== "function" ||
       typeof createResponseController !== "function" ||
       typeof mockSafetyFilter === "undefined" || typeof mockSafetyFilter?.checkResponse !== "function") {
     console.debug("BeSafe startup", "shared dependency unavailable");
+    showBanner(false);
     return;
   }
 
@@ -34,5 +41,8 @@
   } catch {
     controller?.onConversationChange();
     console.debug("BeSafe startup", "initialization failed");
+    showBanner(false);
+    return;
   }
+  showBanner(true);
 })();

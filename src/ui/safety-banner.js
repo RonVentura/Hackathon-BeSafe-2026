@@ -1,11 +1,14 @@
-function showBeSafeBanner() {
+function showBeSafeBanner(active) {
   if (document.getElementById("besafe-banner")) return;
 
+  const statusText = active ? "פעיל" : "לא זמין";
   const banner = document.createElement("div");
   banner.id = "besafe-banner";
+  banner.dataset.besafeStatus = active ? "active" : "unavailable";
+  banner.lang = "he";
   banner.setAttribute("role", "status");
   banner.tabIndex = 0;
-  banner.setAttribute("aria-label", "BeSafe פעיל – מצב בטוח לילדים");
+  banner.setAttribute("aria-label", "BeSafe " + statusText);
 
   const dot = document.createElement("span");
   dot.className = "besafe-banner-dot";
@@ -22,7 +25,7 @@ function showBeSafeBanner() {
 
   const details = document.createElement("span");
   details.className = "besafe-banner-details";
-  details.textContent = "• פעיל – מצב בטוח לילדים";
+  details.textContent = "• " + statusText;
 
   banner.append(dot, icon, label, details);
   document.body.appendChild(banner);

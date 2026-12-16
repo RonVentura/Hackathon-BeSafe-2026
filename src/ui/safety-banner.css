@@ -38,10 +38,14 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background-color: #16a34a;
-  box-shadow: 0 0 0 2px rgb(22 163 74 / 20%);
+  background-color: #64748b;
   flex-shrink: 0;
   margin-inline-end: 6px;
+}
+
+#besafe-banner[data-besafe-status="active"] .besafe-banner-dot {
+  background-color: #16a34a;
+  box-shadow: 0 0 0 2px rgb(22 163 74 / 20%);
 }
 
 .besafe-banner-icon {
@@ -64,6 +68,7 @@
   transition: max-width 0.28s ease, opacity 0.2s ease, margin-inline-start 0.28s ease;
 }
 
+#besafe-banner[data-besafe-status="unavailable"] .besafe-banner-details,
 #besafe-banner:hover .besafe-banner-details,
 #besafe-banner:focus-visible .besafe-banner-details {
   max-width: 190px;

@@ -42,9 +42,13 @@ def main():
                     ("unrelated-route-with-marker", server.server_port, OUTSIDE_DEMO_ROUTE),
                     ("other-origin-with-marker", other_origin.server_port, f"{DEMO_PATH}?isolation=marked"),
                 ]
+            urls = [(name, f"http://127.0.0.1:{port}{path}") for name, port, path in cases]
+            if options.inject:
+                startup_fixture = (ROOT / "tests/startup/banner-startup-check.html").as_uri()
+                urls += [(f"banner-startup-{mode}", f"{startup_fixture}?{mode}") for mode in ("success", "failure")]
             try:
                 failed = False
-                for name, port, path in cases:
+                for name, url in urls:
                     args = [
                         str(options.chrome), "--headless", "--disable-gpu", "--disable-software-rasterizer",
                         "--disable-background-networking", "--no-first-run", "--virtual-time-budget=22000",
@@ -52,7 +56,7 @@ def main():
                     ]
                     if not options.inject:
                         args.append(f"--load-extension={temp / 'extension'}")
-                    args += [f"http://127.0.0.1:{port}{path}"]
+                    args.append(url)
                     result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", timeout=35,
                                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     match = re.search(r'<output id="besafe-test">([^<]*)</output>', result.stdout)

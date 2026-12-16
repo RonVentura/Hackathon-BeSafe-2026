@@ -59,6 +59,9 @@ function setup(hostname, overrides = {}) {
     location: { hostname },
     console: { debug: (...args) => logs.push(args) },
     mockSafetyFilter,
+    showBeSafeBanner(active) {
+      events.push(["banner", active]);
+    },
     protectOriginalApprovals(view) { return view; },
     createResponseView(callbacks) {
       events.push(["view"]);
@@ -92,7 +95,7 @@ for (const [hostname, platform, adapter] of platforms) {
 
     assert.deepEqual(events, [
       ["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], [platform, controller, tokens[0]],
-      ["retry", "synthetic-response"]
+      ["banner", true], ["retry", "synthetic-response"]
     ]);
     assert.equal(tokens.length, 1);
     assert.equal(typeof tokens[0], "symbol");
@@ -100,7 +103,7 @@ for (const [hostname, platform, adapter] of platforms) {
   });
   test(`startup leaves protection in place when the ${platform} adapter is unavailable`, () => {
     const { events, logs } = setup(hostname, { [adapter]: undefined });
-    assert.deepEqual(events, []);
+    assert.deepEqual(events, [["banner", false]]);
     assert.deepEqual(logs, [["BeSafe startup", "platform adapter unavailable"]]);
   });
 }
@@ -114,10 +117,16 @@ for (const overrides of [
 ]) {
   test(`startup skips the adapter when ${Object.keys(overrides).join()} is incomplete`, () => {
     const { events, logs } = setup("chatgpt.com", overrides);
-    assert.deepEqual(events, []);
+    assert.deepEqual(events, [["banner", false]]);
     assert.deepEqual(logs, [["BeSafe startup", "shared dependency unavailable"]]);
   });
 }
+
+test("startup leaves protection in place when the banner script is unavailable", () => {
+  const { events, logs } = setup("chatgpt.com", { showBeSafeBanner: undefined });
+  assert.deepEqual(events, []);
+  assert.deepEqual(logs, [["BeSafe startup", "shared dependency unavailable"]]);
+});
 
 test("startup ignores unregistered hosts", () => {
   const { events, logs } = setup("example.test");
@@ -140,7 +149,7 @@ test("startup initializes the synthetic adapter when the demo page guard accepts
     startSyntheticAdapter: (...args) => started.push(args),
     isSyntheticDemoPage: () => true
   });
-  assert.deepEqual(events, [["view"], ["controller", ui, mockSafetyFilter], ["invalidate"]]);
+  assert.deepEqual(events, [["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], ["banner", true]]);
   assert.deepEqual(started, [[controller, tokens[0]]]);
 });
 
@@ -148,7 +157,9 @@ test("startup invalidates pending work if adapter initialization throws", () => 
   const { events, logs, ui, mockSafetyFilter, tokens } = setup("chatgpt.com", {
     startChatGPTAdapter() { throw new Error("private startup exception"); }
   });
-  assert.deepEqual(events, [["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], ["invalidate"]]);
+  assert.deepEqual(events, [
+    ["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], ["invalidate"], ["banner", false]
+  ]);
   assert.equal(tokens.length, 2);
   assert.notEqual(tokens[1], tokens[0]);
   assert.deepEqual(logs, [["BeSafe startup", "initialization failed"]]);
