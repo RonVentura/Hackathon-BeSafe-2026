@@ -2,11 +2,17 @@
   "manifest_version": 3,
   "name": "Kids Filter",
   "version": "0.1.0",
+  "permissions": ["storage"],
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "BeSafe Mode"
+  },
   "content_scripts": [
     {
       "matches": ["https://chatgpt.com/*"],
       "css": ["src/ui/response-protection.css", "src/ui/safety-banner.css"],
       "js": [
+        "src/config.js",
         "src/response-contracts.js",
         "src/ui/safety-banner.js",
         "src/ui/response-view.js",
@@ -21,6 +27,7 @@
       "matches": ["https://gemini.google.com/*"],
       "css": ["src/ui/response-protection.css", "src/ui/safety-banner.css"],
       "js": [
+        "src/config.js",
         "src/response-contracts.js",
         "src/ui/safety-banner.js",
         "src/ui/response-view.js",

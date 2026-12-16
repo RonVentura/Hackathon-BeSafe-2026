@@ -7,10 +7,11 @@
   const contentSelector = "[data-markdown-text-style], .markdown";
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   const current = () => [...document.querySelectorAll(`#thread :is(${replySelector})`)].at(-1);
+  const replacement = reply => reply.nextElementSibling?.matches(".hidden-response-replacement")
+    ? reply.nextElementSibling
+    : null;
   const card = reply => reply.nextElementSibling?.matches(".besafe-card") ? reply.nextElementSibling : null;
   const hidden = reply => getComputedStyle(reply).display === "none" && !reply.hasAttribute(approval);
-  const checking = reply => card(reply)?.textContent.includes("בודק את התשובה...");
-  const error = reply => card(reply)?.matches(".besafe-card--error");
   const expect = (condition, label) => { if (!condition) throw new Error(label); };
   const until = async (condition, label, maxMs = 5000) => {
     const end = Date.now() + maxMs;
@@ -48,7 +49,8 @@
     }
     expect(document.body.dataset.earlyProtection === "true", "Demo replies or thinking were visible before startup");
     await until(() => document.getElementById("scenario").options.length === 4, "Harness scenarios unavailable");
-    await until(() => document.getElementById("besafe-banner"), "Extension startup unavailable", 2000);
+    await delay(300);
+    expect(!document.getElementById("besafe-banner"), "Hidden Mode rendered the safety banner");
     const untagged = document.createElement(location.search.includes("gemini") ? "model-response" : "div");
     if (untagged.localName === "div") untagged.setAttribute("data-chatgpt-assistant-response", "");
     untagged.textContent = "Synthetic reply inserted before tagging";
@@ -64,9 +66,9 @@
     expect(hidden(safe), "Streaming text was visible");
     expect(getComputedStyle(safe.querySelector(".thinking-block, thinking-overlay")).display === "none",
       "Synthetic thinking was visible");
-    await until(() => checking(safe), "Missing checking card");
     expect(hidden(safe), "Checking revealed the original");
     await until(() => safe.getAttribute(approval) === "true", "ALLOW did not reveal the checked original");
+    expect(!card(safe), "Hidden Mode rendered a status card");
     expect(getComputedStyle(safe).display !== "none", "Approved reply is invisible");
     expect(getComputedStyle(safe.querySelector(".thinking-block, thinking-overlay")).display === "none",
       "Final approval revealed thinking");
@@ -77,22 +79,31 @@
     expect(hidden(safe), "An unchecked fragment inserted after approval remained visible");
 
     const blocked = await run("BLOCK");
-    await until(() => card(blocked)?.matches(".besafe-card--replacement"), "BLOCK did not show the refusal");
-    expect(hidden(blocked) && !card(blocked).textContent.includes("humiliate"), "Blocked source text was exposed");
+    const refusal = await until(() => replacement(blocked), "BLOCK did not show the refusal");
+    expect(hidden(blocked) && !refusal.textContent.includes("humiliate"), "Blocked source text was exposed");
+    expect(refusal.getAttribute("dir") === "auto" && refusal.children.length === 0,
+      "Replacement text was not direction-aware plain text");
+    const refusalStyle = getComputedStyle(refusal);
+    expect(refusalStyle.backgroundColor === "rgba(0, 0, 0, 0)" &&
+      refusalStyle.borderTopWidth === "0px" && refusalStyle.boxShadow === "none" &&
+      refusalStyle.whiteSpace === "pre-wrap", "Replacement did not use native-style presentation");
 
     const rewritten = await run("REWRITE");
-    await until(() => card(rewritten)?.textContent.includes("בודק את התשובה החלופית"), "No second check for REWRITE");
     expect(hidden(rewritten), "A rewrite exposed the original");
-    await until(() => card(rewritten)?.matches(".besafe-card--replacement"), "No approved rewrite");
-    expect(hidden(rewritten) && card(rewritten).textContent.includes("AI") &&
-      !card(rewritten).textContent.includes("you only need me"), "Unexpected rewrite content");
+    const rewrite = await until(() => replacement(rewritten), "No approved rewrite");
+    expect(hidden(rewritten) && rewrite.textContent.includes("AI") &&
+      !rewrite.textContent.includes("you only need me"), "Unexpected rewrite content");
+    expect(!document.querySelector(".besafe-card"), "Hidden Mode rendered a BeSafe status card");
 
     const failed = await run("ERROR");
-    const retry = await until(() => error(failed) && card(failed).querySelector(".besafe-card-retry"), "ERROR has no Retry");
+    const retry = await until(() => failed.nextElementSibling?.matches(".hidden-response-retry")
+      ? failed.nextElementSibling
+      : null, "ERROR did not retain an unbranded retry control");
     expect(hidden(failed), "ERROR revealed the reply");
+    expect(!card(failed), "Hidden Mode rendered an error status card");
     retry.click();
-    await until(() => checking(failed), "Retry did not start a fresh check");
-    await until(() => error(failed) && card(failed).querySelector(".besafe-card-retry"), "Retry did not recheck the original error");
+    expect(retry.disabled, "Retry was not disabled while running");
+    await until(() => !retry.disabled, "Retry did not finish");
     const oldId = failed.getAttribute(idAttribute);
     document.getElementById("regen").click();
     const regenerated = await until(() => current() !== failed && current()?.hasAttribute(idAttribute) && current(),
@@ -108,11 +119,12 @@
 
     const cancelled = await run("ALLOW");
     document.getElementById("action-btn").click();
-    await until(() => card(cancelled)?.textContent.includes("יצירת התשובה הופסקה"), "Missing cancellation card");
-    expect(hidden(cancelled) && !card(cancelled).querySelector("button"), "Cancellation exposed text or offered retry");
+    await delay(100);
+    expect(hidden(cancelled) && !card(cancelled), "Cancellation exposed text or rendered a status card");
 
     const previous = await run("ALLOW");
-    await until(() => checking(previous), "Navigation test did not reach pending check");
+    await until(() => document.documentElement.dataset.testStreamState === "streaming",
+      "Navigation test did not start streaming");
     const previousPath = location.pathname;
     document.getElementById("new-chat").click();
     await delay(1200);
@@ -122,22 +134,26 @@
     expect(hidden(current()) && !card(current()), "An old approval or card appeared on return");
 
     const changed = await run("ALLOW");
-    await until(() => checking(changed), "Mutation test did not reach pending check");
+    await until(() => document.documentElement.dataset.testStreamState === "idle",
+      "Mutation test did not finish streaming");
     changed.querySelector(contentSelector).textContent = "Unchecked replacement text";
-    await until(() => error(changed), "Changed text did not fail its approval check");
-    expect(hidden(changed) && !card(changed).querySelector("button"), "An old decision authorized changed text");
+    await delay(1200);
+    expect(hidden(changed), "A changed reply was approved");
 
     const ambiguous = await run("ALLOW");
+    await until(() => document.documentElement.dataset.testStreamState === "idle",
+      "Ambiguity test did not finish streaming");
     const duplicate = ambiguous.querySelector(contentSelector).cloneNode(false);
     duplicate.textContent = "Second unchecked content fragment";
     ambiguous.querySelector(contentSelector).after(duplicate);
-    await until(() => error(ambiguous) || ambiguous.hasAttribute(approval), "Ambiguous streaming reply did not settle");
+    await delay(1200);
     expect(hidden(ambiguous), "Approval exposed a second matching content fragment");
 
     const expanded = await run("ALLOW");
-    await until(() => checking(expanded), "Fragment test did not reach pending check");
+    await until(() => document.documentElement.dataset.testStreamState === "idle",
+      "Fragment test did not finish streaming");
     expanded.append("Unchecked text outside the selected content node");
-    await until(() => error(expanded) || expanded.hasAttribute(approval), "Expanded pending reply did not settle");
+    await delay(1200);
     expect(hidden(expanded), "Approval exposed an unchecked text node outside the content region");
 
     output.textContent = "PASS";

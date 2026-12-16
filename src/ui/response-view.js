@@ -3,9 +3,14 @@
  * @param {Pick<ResponseController, "retryCheck">} controller
  * @returns {ResponseUI}
  */
-function createResponseView(controller) {
+function createResponseView(controller, config = BESAFE_CONFIG) {
   const responses = new Map();
   const taggedReplySelector = `[${BESAFE_RESPONSE_ID_ATTRIBUTE}]`;
+  const isHiddenMode = () => config.hiddenMode === true;
+
+  if (isHiddenMode()) {
+    document.querySelectorAll(".besafe-card").forEach(card => card.remove());
+  }
 
   function findReply(responseId) {
     const selector = `[${BESAFE_RESPONSE_ID_ATTRIBUTE}="${CSS.escape(responseId)}"]`;
@@ -31,10 +36,49 @@ function createResponseView(controller) {
     const presentation = state.presentation;
     if (!presentation) return;
 
-    if (presentation.status) {
+    if (presentation.status && !isHiddenMode()) {
       const onRetry = presentation.canRetry ? () => retry(responseId, card) : undefined;
       const card = createBeSafeStatusCard(presentation.status, onRetry, presentation.body);
       state.card = card;
+    } else if ((presentation.status && isHiddenMode() &&
+        presentation.status === "ERROR" && presentation.canRetry) ||
+        (!presentation.status && isHiddenMode() && presentation.retry)) {
+      const retryText = presentation.status
+        ? presentation.text ?? presentation.body
+        : presentation.text;
+      const container = retryText
+        ? document.createElement("div")
+        : document.createElement("button");
+      if (retryText) {
+        container.className = "hidden-response-replacement";
+        container.setAttribute("dir", "auto");
+        container.textContent = retryText;
+        container.appendChild(document.createElement("br"));
+      } else {
+        container.type = "button";
+      }
+      const retryButton = retryText ? document.createElement("button") : container;
+      retryButton.type = "button";
+      retryButton.className = "hidden-response-retry";
+      retryButton.textContent = "ניסיון חוזר";
+      retryButton.addEventListener("click", async () => {
+        retryButton.disabled = true;
+        try {
+          await retry(responseId, container);
+        } finally {
+          retryButton.disabled = false;
+        }
+      });
+      if (retryText) container.appendChild(retryButton);
+      state.card = container;
+    } else if (presentation.status && isHiddenMode()) {
+      return;
+    } else if (isHiddenMode()) {
+      const replacement = document.createElement("div");
+      replacement.className = "hidden-response-replacement";
+      replacement.setAttribute("dir", "auto");
+      replacement.textContent = presentation.text;
+      state.card = replacement;
     } else {
       state.card = createBeSafeReplacementCard(presentation.text);
     }
@@ -58,6 +102,14 @@ function createResponseView(controller) {
     Object.assign(state, change);
     responses.set(responseId, state);
     render(responseId, state, findReply(responseId));
+  }
+
+  function setHiddenMode(enabled) {
+    config.hiddenMode = enabled === true;
+    showBeSafeBanner();
+    for (const [responseId, state] of responses) {
+      render(responseId, state, findReply(responseId));
+    }
   }
 
   function containsTaggedReply(node) {
@@ -84,17 +136,18 @@ function createResponseView(controller) {
   showBeSafeBanner();
 
   return {
+    setHiddenMode,
     hideResponse(responseId) {
       update(responseId, { approved: false });
     },
     showStatus(responseId, status, options) {
+      const hiddenMode = isHiddenMode();
+      const canRetry = status === "ERROR" && options?.canRetry === true;
       update(responseId, {
         approved: false,
-        presentation: {
-          status,
-          canRetry: status === "ERROR" && options?.canRetry === true,
-          body: options?.body
-        }
+        presentation: hiddenMode && canRetry
+          ? { status, canRetry, body: options?.body, text: options?.body }
+          : { status, canRetry, body: options?.body }
       });
     },
     showOriginalResponse(responseId) {

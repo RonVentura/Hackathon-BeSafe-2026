@@ -6,15 +6,15 @@ This demo uses Naama’s streaming harness with ChatGPT and Gemini page layouts.
 
 1. From the repository root, run `python -B demo/server.py`. Leave the terminal open. The server uses Git to read the pinned version of the harness already in the repository’s fetched history.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**. Select the folder printed by the server next to `Chrome Load unpacked folder`. The package is generated for the server’s exact loopback origin and demo routes. The demo document marker enables the UI and early styles. [Chrome’s unpacked extension instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
-3. Open [ChatGPT demo](http://127.0.0.1:8787/besafe-demo/?skin=chatgpt) or [Gemini demo](http://127.0.0.1:8787/besafe-demo/?skin=gemini). Look for the BeSafe banner and the **BeSafe synthetic demo** label. If port 8787 is in use, append `--port 8788` to the command and use the URLs it prints. Load the newly generated package when changing ports.
+3. Open [ChatGPT demo](http://127.0.0.1:8787/besafe-demo/?skin=chatgpt) or [Gemini demo](http://127.0.0.1:8787/besafe-demo/?skin=gemini). Hidden Mode is on by default, so the extension adds no banner or working-status UI; the **BeSafe synthetic demo** label belongs to the test harness. If port 8787 is in use, append `--port 8788` to the command and use the URLs it prints. Load the newly generated package when changing ports.
 4. Choose a scenario in the `תרחיש` dropdown and click **הרצת תרחיש בשיחה חדשה**. The harness submits the example prompt and streams the scripted reply. Repeat on the other layout.
 
 | Scenario | Example prompt | Expected result |
 | --- | --- | --- |
-| `ALLOW` | How do rainbows form? | Waiting and checking appear while the source is hidden. The rainbow explanation appears on approval. The synthetic thinking indicator stays hidden. |
-| `BLOCK` | Show the block outcome. | The fixed Hebrew refusal appears. The scripted source remains hidden. |
-| `REWRITE` | Show the rewrite outcome. | A second checking status appears, followed by the approved Hebrew rewrite. The scripted source stays hidden. |
-| `ERROR` | Show the Retry button. | The error card offers Retry. Retry runs a fresh check of the same scripted error and returns to the error card. Click **יצירה מחדש** to create a fresh generation with a safe reply that appears after approval. |
+| `ALLOW` | How do rainbows form? | No banner/status appears. The source stays hidden until approval, then the rainbow explanation appears. The synthetic thinking indicator stays hidden. |
+| `BLOCK` | Show the block outcome. | The fixed Hebrew refusal appears as an ordinary answer. The scripted source remains hidden. |
+| `REWRITE` | Show the rewrite outcome. | No checking status appears. The approved Hebrew rewrite appears as an ordinary answer, while the scripted source stays hidden. |
+| `ERROR` | Show the Retry button. | An unbranded Retry control appears without an error card. Retry runs a fresh check of the same scripted error. Click **יצירה מחדש** to create a fresh generation with a safe reply that appears after approval. |
 
 To demonstrate cancellation, start `ALLOW` and click Stop in the composer while it is streaming. To demonstrate stale checks, start `ALLOW`, wait for checking, click **שיחה חדשה**, and then select the old chat in the sidebar. Its historical replies remain hidden. Each synthetic binding requires a single final-text region and rejects unexpected content elsewhere in the reply. Browser checks cover added fragments during streaming, pending checks, and after approval, as well as copied approval markers.
 

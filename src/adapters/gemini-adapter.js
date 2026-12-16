@@ -570,7 +570,7 @@ function startGeminiAdapter(controller, initialToken) {
         const now = Date.now();
 
         if (streaming && !wasStreaming && !active) {
-            startResponse(getLatestResponse(getConversationRoot()));
+            startResponse();
         }
 
         wasStreaming = streaming;

@@ -1,4 +1,8 @@
 function showBeSafeBanner() {
+  if (globalThis.BESAFE_CONFIG.hiddenMode) {
+    document.getElementById("besafe-banner")?.remove();
+    return;
+  }
   if (document.getElementById("besafe-banner")) return;
 
   const colors = ["#1e3a8a", "#6d28d9", "#047857", "#0891b2", "#be185d"];
