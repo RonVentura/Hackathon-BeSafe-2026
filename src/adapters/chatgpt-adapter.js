@@ -1,11 +1,11 @@
 ﻿
-// ChatGPT Adapter
+// ChatGPT Adapter - Shared Controller Integration
 
-function startChatGPTAdapter(controller) {
+function startChatGPTAdapter(controller, initialToken) {
 
     const CHECK_INTERVAL = 300;
     const HISTORY_LIMIT = 6;
-    const EXTRACTION_TIMEOUT = 5000;
+    const EXTRACTION_TIMEOUT = 8000;
     const SETTLE_TIME = 900;
 
     const USER_SELECTOR =
@@ -14,16 +14,51 @@ function startChatGPTAdapter(controller) {
     const ASSISTANT_SELECTOR =
         '[data-dil-source-message-id][data-markdown-copy="contents"]';
 
-    const ROOT_SELECTOR =
-        '[data-chatgpt-conversation-selection-target]';
+    const ROOT_ATTRIBUTE =
+        "data-chatgpt-conversation-selection-target";
 
+    const ROOT_SELECTOR = `[${ROOT_ATTRIBUTE}]`;
+
+    const REPLY_SELECTOR =
+        '[data-chatgpt-assistant-response]';
+
+    const MEDIA_SELECTOR =
+        "img, picture, video, audio, canvas, iframe, object, embed";
+
+    const ID_ATTRIBUTE = "data-besafe-response-id";
+    const APPROVED_ATTRIBUTE = "data-besafe-approved";
+
+    let currentToken = initialToken;
     let path = location.pathname;
     let active = null;
-    let temporaryRoot = null;
+
+    // Root displayed on the most recent tick, and the route it belonged to.
+    let lastRoot = null;
+    let lastRootPath = null;
+    let lastRootNativeId = null;
+
+    // Root of the conversation we navigated away from. It must not be
+    // bound to the new token while it is still displayed during navigation.
+    let staleRoot = null;
+
+    let lastDiagnostic = "";
+
+    let menuTarget = null;
+    let previousReplies = new Map();
+    let previousRepliesRoot = null;
+    let wasStreaming = false;
 
     function isTemporary(value) {
         return value === "/" ||
             value.startsWith("/c/local-chatgpt");
+    }
+
+    function getRouteId(value) {
+        return decodeURIComponent(value.split("/c/")[1] || "");
+    }
+
+    function getNativeId(root) {
+        return root.getAttribute(ROOT_ATTRIBUTE);
     }
 
     function getStopButton() {
@@ -39,60 +74,188 @@ function startChatGPTAdapter(controller) {
         });
     }
 
-    function getConversationRoot() {
-
-        const id = decodeURIComponent(
-            location.pathname.split("/c/")[1] || ""
-        );
-
-        const roots = Array.from(
-            document.querySelectorAll(ROOT_SELECTOR)
-        ).filter(root =>
-            !root.closest('[hidden], [inert], [aria-hidden="true"]')
-        );
-
-        const exact = roots.find(root =>
-            id && root.getAttribute(
-                "data-chatgpt-conversation-selection-target"
-            ) === id
-        );
-
-        if (exact) {
-            temporaryRoot = exact;
-            return exact;
+    function isRendered(root) {
+        if (root.closest('[hidden], [inert], [aria-hidden="true"]')) {
+            return false;
         }
 
-        if (
-            active &&
-            temporaryRoot?.isConnected &&
-            roots.includes(temporaryRoot) &&
-            temporaryRoot.getAttribute(
-                "data-chatgpt-conversation-selection-target"
-            )?.startsWith("local-chatgpt")
-        ) {
-            return temporaryRoot;
-        }
+        const rect = root.getBoundingClientRect();
 
-        if (isTemporary(location.pathname)) {
-            const localRoots = roots.filter(root =>
-                root.getAttribute(
-                    "data-chatgpt-conversation-selection-target"
-                )?.startsWith("local-chatgpt")
-            );
-
-            if (localRoots.length === 1) {
-                temporaryRoot = localRoots[0];
-                return temporaryRoot;
-            }
-        }
-
-        return null;
+        return rect.width > 0 && rect.height > 0;
     }
 
-    function getMessages() {
+    function getRenderedRoots() {
+        return Array.from(
+            document.querySelectorAll(ROOT_SELECTOR)
+        ).filter(isRendered);
+    }
 
+    function isStale(root) {
+        if (!staleRoot || root !== staleRoot.element) return false;
+
+        const nativeId = getNativeId(root);
+
+        return nativeId === staleRoot.nativeId &&
+            nativeId !== getRouteId(location.pathname) &&
+            location.pathname !== staleRoot.path;
+    }
+
+    // ChatGPT keeps the native root ID of a new chat (local-chatgpt-...)
+    // after the URL becomes a saved route, so the displayed root is the
+    // reliable signal. Ambiguity fails closed.
+    function getConversationRoot() {
+        const roots = getRenderedRoots();
+        let root = null;
+
+        if (roots.length === 1) {
+            root = roots[0];
+        } else if (roots.length > 1) {
+            const routeId = getRouteId(location.pathname);
+            const exact = roots.filter(candidate =>
+                routeId && getNativeId(candidate) === routeId
+            );
+
+            if (exact.length === 1) root = exact[0];
+        }
+
+        return root && !isStale(root) ? root : null;
+    }
+
+    // Counts only: no conversation IDs or text.
+    function reportRootState(root) {
+        let summary = "";
+
+        if (!root) {
+            const ids = Array.from(
+                document.querySelectorAll(ROOT_SELECTOR)
+            ).map(getNativeId);
+
+            const local = ids.filter(id =>
+                id?.startsWith("local-chatgpt")
+            ).length;
+
+            const unknown = ids.filter(id => !id).length;
+
+            summary = "conversation root unresolved: " +
+                `roots=${ids.length} ` +
+                `rendered=${getRenderedRoots().length} ` +
+                `local=${local} ` +
+                `saved=${ids.length - local - unknown} ` +
+                `unknown=${unknown} ` +
+                `staleGuard=${Boolean(staleRoot)}`;
+        }
+
+        if (summary !== lastDiagnostic) {
+            lastDiagnostic = summary;
+
+            if (summary) console.debug("BeSafe adapter", summary);
+        }
+    }
+
+    function trackRoot() {
         const root = getConversationRoot();
 
+        if (root) {
+            staleRoot = null;
+            lastRoot = root;
+            lastRootPath = location.pathname;
+            lastRootNativeId = getNativeId(root);
+        }
+
+        reportRootState(root);
+
+        return root;
+    }
+
+    function getReplies(root = getConversationRoot()) {
+        return root
+            ? [...root.querySelectorAll(REPLY_SELECTOR)]
+            : [];
+    }
+
+    // Replies after the last user message, in document order.
+    function getLatestReplies(root) {
+        const elements = [...root.querySelectorAll(
+            `${USER_SELECTOR}, ${REPLY_SELECTOR}`
+        )];
+
+        let lastUser = -1;
+
+        elements.forEach((element, index) => {
+            if (element.matches(USER_SELECTOR)) lastUser = index;
+        });
+
+        if (lastUser < 0) return [];
+
+        return elements
+            .slice(lastUser + 1)
+            .filter(element => element.matches(REPLY_SELECTOR));
+    }
+
+    function getTextBlocks(reply) {
+        const elements = [
+            ...reply.querySelectorAll(ASSISTANT_SELECTOR)
+        ];
+
+        return elements.filter(element =>
+            !elements.some(other =>
+                other !== element && other.contains(element)
+            )
+        );
+    }
+
+    function getReplyText(reply) {
+        return getTextBlocks(reply)
+            .map(element => element.textContent.trim())
+            .filter(Boolean)
+            .join("\n");
+    }
+
+    // Approval reveals the whole reply container, but the filter only
+    // sees the text blocks. Detects any other text, and media, which the
+    // filter cannot check. The role heading is ChatGPT's own label.
+    function hasUncheckedContent(reply) {
+        if (reply.querySelector(MEDIA_SELECTOR)) return true;
+
+        const blocks = getTextBlocks(reply);
+        const headings = [
+            ...reply.querySelectorAll("[data-conversation-role]")
+        ].filter(heading =>
+            heading.tagName === "H4" &&
+            !blocks.some(block => block.contains(heading))
+        );
+
+        const size = element =>
+            element.textContent.replace(/[\s\u200B]+/g, "").length;
+
+        return size(reply) !== [...blocks, ...headings].reduce(
+            (total, element) => total + size(element), 0
+        );
+    }
+
+    // The complete text approval would reveal, or null if the reply is
+    // empty or contains anything the filter would not see.
+    function getFinalText(reply) {
+        return hasUncheckedContent(reply)
+            ? null
+            : getReplyText(reply) || null;
+    }
+
+    function snapshotReplies(root = getConversationRoot()) {
+        return new Map(
+            getReplies(root).map(reply => [
+                reply,
+                getReplyText(reply)
+            ])
+        );
+    }
+
+    function refreshBaseline() {
+        previousRepliesRoot = getConversationRoot();
+        previousReplies = snapshotReplies(previousRepliesRoot);
+    }
+
+    function getMessages(root) {
         if (!root) return [];
 
         const elements = Array.from(root.querySelectorAll(
@@ -102,7 +265,6 @@ function startChatGPTAdapter(controller) {
         const messages = [];
 
         for (const element of elements) {
-
             const role = element.matches(USER_SELECTOR)
                 ? "user"
                 : "assistant";
@@ -112,7 +274,6 @@ function startChatGPTAdapter(controller) {
             if (!content) continue;
 
             if (role === "assistant") {
-
                 const id = element.getAttribute(
                     "data-dil-source-message-id"
                 );
@@ -138,7 +299,6 @@ function startChatGPTAdapter(controller) {
                 });
 
             } else {
-
                 messages.push({
                     role, content, element
                 });
@@ -148,29 +308,44 @@ function startChatGPTAdapter(controller) {
         return messages;
     }
 
-    function getInput() {
+    function getInput(work) {
+        const root = getConversationRoot();
 
-        const messages = getMessages();
+        if (!root ||
+            work.token !== currentToken ||
+            !work.reply ||
+            !root.contains(work.reply) ||
+            work.reply.getAttribute(ID_ATTRIBUTE) !== work.id) {
+            return null;
+        }
 
-        const questionIndex = messages.findLastIndex(
-            message => message.role === "user"
+        const messages = getMessages(root);
+
+        const answerIndex = messages.findIndex(message =>
+            message.role === "assistant" &&
+            work.reply.contains(message.element)
         );
+
+        if (answerIndex < 0) return null;
+
+        let questionIndex = -1;
+
+        for (let i = answerIndex - 1; i >= 0; i--) {
+            if (messages[i].role === "user") {
+                questionIndex = i;
+                break;
+            }
+        }
 
         if (questionIndex < 0) return null;
 
-        const question = messages[questionIndex];
+        const response = getFinalText(work.reply);
 
-        const answers = messages
-            .slice(questionIndex + 1)
-            .filter(message => message.role === "assistant");
-
-        if (!answers.length) return null;
+        if (!response) return null;
 
         return {
-            question: question.content,
-            response: answers.map(
-                message => message.content
-            ).join("\n"),
+            question: messages[questionIndex].content,
+            response,
             history: messages
                 .slice(0, questionIndex)
                 .slice(-HISTORY_LIMIT)
@@ -180,200 +355,597 @@ function startChatGPTAdapter(controller) {
         };
     }
 
-    function getThinkingElements() {
-
+    function isBoundRootActive(work) {
         const root = getConversationRoot();
 
-        if (!root) return [];
+        if (root) return root === work.root;
 
-        const turns = root.querySelectorAll(
-            '[data-turn-key]'
-        );
+        // A dialog can mark the page behind it aria-hidden or inert.
+        // The bound root still counts if it is displayed and no other
+        // root is. Anything else is ambiguous.
+        const rect = work.root?.getBoundingClientRect();
 
-        const latest = turns[turns.length - 1];
-
-        if (!latest) return [];
-
-        const activities = latest.querySelectorAll(
-            '[data-spacing="activity"]'
-        );
-
-        const elements = [];
-
-        for (const activity of activities) {
-
-            for (const child of activity.children) {
-
-                const containsMessage =
-                    child.matches(USER_SELECTOR) ||
-                    child.matches(ASSISTANT_SELECTOR) ||
-                    child.querySelector(USER_SELECTOR) ||
-                    child.querySelector(ASSISTANT_SELECTOR);
-
-                if (!containsMessage) {
-                    elements.push(child);
-                }
-            }
-        }
-
-        return elements;
+        return Boolean(rect) &&
+            work.root.isConnected &&
+            rect.width > 0 && rect.height > 0 &&
+            !isStale(work.root) &&
+            getRenderedRoots().length === 0;
     }
 
-    function isCancelled() {
+    // Lets the controller confirm that the checked text is still the text
+    // in this exact reply. readText returns null for obsolete replies.
+    function createBinding(work) {
+        const { reply: element, id, token } = work;
 
-        if (active?.cancelled) return true;
+        return {
+            element,
+            readText() {
+                // The URL can change up to one tick before the token does.
+                if (token !== currentToken ||
+                    (location.pathname !== path &&
+                        !continuesConversation(location.pathname)) ||
+                    !element.isConnected ||
+                    element.getAttribute(ID_ATTRIBUTE) !== id ||
+                    !work.root?.contains(element) ||
+                    !isBoundRootActive(work)) {
+                    return null;
+                }
 
+                return getFinalText(element);
+            }
+        };
+    }
+
+    function tagReply(work, reply) {
         const root = getConversationRoot();
 
-        if (!root) return false;
+        if (!root ||
+            work.token !== currentToken ||
+            !root.contains(reply)) {
+            return false;
+        }
 
-        const turns = root.querySelectorAll(
-            '[data-turn-key]'
+        if (work.root && work.root !== root) return false;
+
+        if (work.reply && work.reply !== reply) {
+            if (work.reply.isConnected) return false;
+
+            work.reply.removeAttribute(APPROVED_ATTRIBUTE);
+            work.reply.removeAttribute(ID_ATTRIBUTE);
+        }
+
+        if (reply.getAttribute(ID_ATTRIBUTE) !== work.id) {
+            reply.removeAttribute(APPROVED_ATTRIBUTE);
+            reply.setAttribute(ID_ATTRIBUTE, work.id);
+        }
+
+        work.root = root;
+        work.reply = reply;
+
+        return true;
+    }
+
+    // previousText: the reviewed text of retryTarget, when its content was
+    // replaced in place without a Retry click.
+    function startResponse(retryTarget = null, previousText = undefined) {
+        const replacesResponseId =
+            retryTarget?.getAttribute(ID_ATTRIBUTE) || undefined;
+
+        if (active) {
+            controller.onResponseCancelled(active.id);
+        }
+
+        const root = retryTarget ? getConversationRoot() : null;
+
+        active = {
+            id: crypto.randomUUID(),
+            token: currentToken,
+            // Bound when the reply is first tagged.
+            root: null,
+            reply: null,
+            retryTarget,
+            baseline: retryTarget
+                ? snapshotReplies(root)
+                : new Map(previousReplies),
+            baselineRoot: retryTarget
+                ? root
+                : previousRepliesRoot,
+            rebaselined: false,
+            startedAt: Date.now(),
+            sawStreaming: false,
+            freshContent: false,
+            cancelled: false,
+            endedAt: null,
+            stableAt: null,
+            candidate: null
+        };
+
+        if (retryTarget && previousText !== undefined) {
+            active.baseline.set(retryTarget, previousText);
+        }
+
+        if (retryTarget) {
+            retryTarget.removeAttribute(APPROVED_ATTRIBUTE);
+        }
+
+        controller.onResponseStart(
+            active.token,
+            active.id,
+            replacesResponseId
         );
 
-        const latest = turns[turns.length - 1];
+        if (retryTarget) {
+            tagReply(active, retryTarget);
+        }
+    }
 
-        return Boolean(latest?.querySelector(
-            '[data-talvt-turn-state="cancelled"]'
-        ));
+    // Approval covers only the text that was reviewed. ChatGPT can swap
+    // other text into the same container (version arrows, edits), so
+    // revoke approval synchronously, before the next paint.
+    const approvedText = new WeakMap();
+
+    function guardApproval(reply) {
+        const approved =
+            reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
+        const id = reply.getAttribute(ID_ATTRIBUTE);
+        const text = getFinalText(reply);
+        const record = approvedText.get(reply);
+
+        const unchecked = approved && text === null;
+
+        if (!unchecked &&
+            (!record || record.id !== id || record.text === text)) {
+            if (approved) approvedText.set(reply, { id, text });
+            else approvedText.delete(reply);
+            return;
+        }
+
+        // The content changed. The shared approval guard may already have
+        // revoked approval, so do not rely on the marker here.
+        reply.removeAttribute(APPROVED_ATTRIBUTE);
+        approvedText.delete(reply);
+
+        // Review the new content, unless another reply is in progress.
+        // A null baseline lets the same text be reviewed again if the
+        // unchecked content goes away; otherwise the review times out.
+        if (!active && getConversationRoot()?.contains(reply)) {
+            startResponse(reply, text === null ? null : record.text);
+        }
+    }
+
+    const approvalObserver = new MutationObserver(mutations => {
+        const replies = new Set();
+
+        for (const mutation of mutations) {
+            const node = mutation.target.nodeType === 1
+                ? mutation.target
+                : mutation.target.parentElement;
+
+            const reply = node?.closest(REPLY_SELECTOR);
+
+            if (reply) replies.add(reply);
+        }
+
+        for (const reply of replies) guardApproval(reply);
+    });
+
+    function findActiveReply(work) {
+        const root = getConversationRoot();
+
+        if (!root || work.token !== currentToken) {
+            return null;
+        }
+
+        if (work.root && work.root !== root) {
+            return null;
+        }
+
+        if (work.reply && root.contains(work.reply)) {
+            return work.reply;
+        }
+
+        // A baseline from another root (or none) cannot tell existing
+        // replies from new ones. Start over against this root.
+        if (work.baselineRoot !== root) {
+            work.baseline = snapshotReplies(root);
+            work.baselineRoot = root;
+            work.rebaselined = true;
+            return null;
+        }
+
+        let replies = getReplies(root);
+
+        if (work.rebaselined) {
+            const latest = getLatestReplies(root);
+
+            replies = replies.filter(reply =>
+                latest.includes(reply)
+            );
+        }
+
+        const newReplies = replies.filter(reply =>
+            !work.baseline.has(reply)
+        );
+
+        if (newReplies.length === 1) {
+            return newReplies[0];
+        }
+
+        if (newReplies.length > 1) {
+            return null;
+        }
+
+        const changedReplies = replies.filter(reply =>
+            work.baseline.has(reply) &&
+            getReplyText(reply) !== work.baseline.get(reply)
+        );
+
+        return changedReplies.length === 1
+            ? changedReplies[0]
+            : null;
+    }
+
+    // A temporary route becoming a saved route continues the same
+    // conversation only if the same root element is still displayed.
+    // Compares the new URL with the last handled one, without side effects.
+    function continuesConversation(nextPath) {
+        if (!lastRoot?.isConnected ||
+            lastRootPath !== path ||
+            !isTemporary(path) ||
+            !nextPath.startsWith("/c/") ||
+            getConversationRoot() !== lastRoot) {
+            return false;
+        }
+
+        const nativeId = getNativeId(lastRoot);
+
+        return nativeId === lastRootNativeId ||
+            nativeId === getRouteId(nextPath);
     }
 
     function handleNavigation() {
-
         const nextPath = location.pathname;
 
         if (nextPath === path) return;
 
-        const sameNewConversation =
-            isTemporary(path) &&
-            nextPath.startsWith("/c/") &&
-            active !== null;
+        const continues = continuesConversation(nextPath);
 
         path = nextPath;
 
-        if (!sameNewConversation) {
-            active = null;
-            temporaryRoot = null;
-            controller.onConversationChange();
+        if (continues) {
+            lastRootPath = nextPath;
+            lastRootNativeId = getNativeId(lastRoot);
+
+            return;
         }
+
+        if (lastRoot?.isConnected) {
+            staleRoot = {
+                element: lastRoot,
+                nativeId: getNativeId(lastRoot),
+                path: lastRootPath
+            };
+        }
+
+        active = null;
+        menuTarget = null;
+        lastRoot = null;
+        lastRootPath = null;
+        lastRootNativeId = null;
+
+        currentToken = controller.onConversationChange();
+
+        refreshBaseline();
+
+        wasStreaming = false;
+    }
+
+    function isCancelled(work) {
+        if (work.cancelled) return true;
+
+        const turn = work.reply?.closest("[data-turn-key]");
+
+        return Boolean(
+            turn?.matches('[data-talvt-turn-state="cancelled"]') ||
+            turn?.querySelector(
+                '[data-talvt-turn-state="cancelled"]'
+            )
+        );
+    }
+
+    function isReadAloud(control) {
+        return [
+            control.getAttribute("aria-label"),
+            control.getAttribute("data-testid"),
+            control.textContent
+        ].some(value =>
+            /read[\s_-]*aloud|voice-play/i.test(value || "")
+        );
+    }
+
+    // Replies a Read Aloud control could play. Menus render outside the
+    // turn, so use the open menu button. It is more reliable than
+    // menuTarget, which misses menus opened with the keyboard.
+    function getControlReplies(control) {
+        let turn = control.closest("[data-turn-key]");
+
+        if (!turn) {
+            const openTurns = Array.from(document.querySelectorAll(
+                'button[aria-expanded="true"]'
+            )).map(button =>
+                button.closest("[data-turn-key]")
+            ).filter(Boolean);
+
+            if (openTurns.length > 1) return [];
+
+            if (openTurns.length === 0) {
+                return menuTarget ? [menuTarget] : [];
+            }
+
+            turn = openTurns[0];
+        }
+
+        return [...turn.querySelectorAll(REPLY_SELECTOR)];
+    }
+
+    function isApproved(reply) {
+        return Boolean(reply.getAttribute(ID_ATTRIBUTE)) &&
+            reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
     }
 
     function handleClick(event) {
-
-        const button = getStopButton();
-
-        if (active && button?.contains(event.target)) {
-            active.cancelled = true;
-        }
-    }
-
-    function monitor() {
-
         handleNavigation();
 
-        const streaming = Boolean(getStopButton());
-        const now = Date.now();
+        if (!(event.target instanceof Element)) return;
 
-        if (streaming) {
+        const target = event.target;
+        const button = target.closest("button");
+        const menuItem = target.closest('[role="menuitem"]');
+        const control = menuItem ||
+            (button?.closest("[data-turn-key]") ? button : null);
 
-            if (!active) {
+        // Read Aloud controls sit outside the hidden reply, so hiding the
+        // text does not disable them. Unknown targets fail closed.
+        if (control && isReadAloud(control)) {
+            const replies = getControlReplies(control);
 
-                active = {
-                    id: crypto.randomUUID(),
-                    cancelled: false,
-                    endedAt: null,
-                    stableAt: null,
-                    candidate: null
-                };
+            if (!replies.length || !replies.every(isApproved)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
 
-                controller.onResponseStart(active.id);
+                console.debug(
+                    "BeSafe: Read Aloud blocked for an unapproved reply"
+                );
+
+                return;
             }
+        }
 
-            active.endedAt = null;
-            active.stableAt = null;
-            active.candidate = null;
+        if (button?.getAttribute("aria-label") === "More actions") {
+            const turn = button.closest("[data-turn-key]");
+            const replies = turn
+                ? [...turn.querySelectorAll(REPLY_SELECTOR)]
+                : [];
 
-            getConversationRoot();
+            menuTarget = replies.length === 1
+                ? replies[0]
+                : null;
 
             return;
         }
 
-        if (!active) return;
+        if (menuItem &&
+            /^(retry|regenerate|try again)$/i.test(
+                menuItem.textContent.trim()
+            )) {
 
-        if (active.endedAt === null) {
-            active.endedAt = now;
-        }
+            const root = getConversationRoot();
+            const reply = menuTarget;
 
-        if (isCancelled()) {
+            menuTarget = null;
 
-            const id = active.id;
-            active = null;
+            if (!reply || !root?.contains(reply)) {
 
-            controller.onResponseCancelled(id);
+                // Fail closed if the target cannot be identified.
+                const replies = root
+                    ? getReplies(root)
+                    : [...document.querySelectorAll(REPLY_SELECTOR)];
 
-            return;
-        }
+                for (const item of replies) {
+                    item.removeAttribute(APPROVED_ATTRIBUTE);
+                }
 
-        const input = getInput();
+                event.preventDefault();
+                event.stopImmediatePropagation();
 
-        if (input?.question && input?.response) {
-
-            const candidate = JSON.stringify(input);
-
-            if (candidate !== active.candidate) {
-
-                active.candidate = candidate;
-                active.stableAt = now;
-            }
-
-            if (now - active.stableAt >= SETTLE_TIME) {
-
-                const id = active.id;
-                active = null;
-
-                Promise.resolve()
-                    .then(() =>
-                        controller.onResponseComplete(id, input)
-                    )
-                    .catch(() =>
-                        controller.onResponseError(id)
-                    );
+                console.debug(
+                    "BeSafe: Retry target could not be identified"
+                );
 
                 return;
             }
 
-        } else {
-
-            active.candidate = null;
-            active.stableAt = null;
+            startResponse(reply);
+            return;
         }
 
-        if (now - active.endedAt >= EXTRACTION_TIMEOUT) {
+        const stopButton = getStopButton();
 
-            const id = active.id;
+        if (active && stopButton?.contains(target)) {
+            active.cancelled = true;
+        }
+
+        menuTarget = null;
+    }
+
+    function monitor() {
+        handleNavigation();
+        trackRoot();
+
+        const streaming = Boolean(getStopButton());
+        const now = Date.now();
+
+        if (streaming && !wasStreaming && !active) {
+            startResponse();
+        }
+
+        wasStreaming = streaming;
+
+        if (!active) {
+            refreshBaseline();
+            return;
+        }
+
+        const work = active;
+
+        if (work.token !== currentToken) {
             active = null;
+            return;
+        }
 
-            controller.onResponseError(id);
+        const reply = findActiveReply(work);
+
+        if (reply && tagReply(work, reply)) {
+            const text = getReplyText(reply);
+
+            if (text &&
+                (!work.baseline.has(reply) ||
+                text !== work.baseline.get(reply))) {
+                work.freshContent = true;
+            }
+        }
+
+        if (streaming) {
+            work.sawStreaming = true;
+            work.endedAt = null;
+            work.stableAt = null;
+            work.candidate = null;
+            return;
+        }
+
+        if (isCancelled(work)) {
+            active = null;
+            controller.onResponseCancelled(work.id);
+            refreshBaseline();
+            return;
+        }
+
+        if (!work.sawStreaming && !work.freshContent) {
+            if (now - work.startedAt >= EXTRACTION_TIMEOUT) {
+                active = null;
+                controller.onResponseError(work.id);
+            }
+
+            return;
+        }
+
+        if (work.endedAt === null) {
+            work.endedAt = now;
+        }
+
+        const input = work.freshContent
+            ? getInput(work)
+            : null;
+
+        if (input?.question && input?.response) {
+            const candidate = JSON.stringify(input);
+
+            if (candidate !== work.candidate) {
+                work.candidate = candidate;
+                work.stableAt = now;
+            }
+
+            if (now - work.stableAt >= SETTLE_TIME) {
+                active = null;
+                refreshBaseline();
+
+                Promise.resolve()
+                    .then(() => {
+                        if (work.token === currentToken) {
+                            return controller.onResponseComplete(
+                                work.id,
+                                input,
+                                createBinding(work)
+                            );
+                        }
+                    })
+                    .catch(() => {
+                        if (work.token === currentToken) {
+                            controller.onResponseError(work.id);
+                        }
+                    });
+
+                return;
+            }
+        } else {
+            work.candidate = null;
+            work.stableAt = null;
+        }
+
+        if (now - work.endedAt >= EXTRACTION_TIMEOUT) {
+            active = null;
+            controller.onResponseError(work.id);
+            refreshBaseline();
         }
     }
 
+    // [data-response-starting] is the role="status" indicator shown while
+    // a response starts, outside the reply container.
+    // Elements after the reply are not used: BeSafe inserts its own cards
+    // there. [data-spacing="activity"] wraps question and answer.
+    const MESSAGE_SELECTOR =
+        `${USER_SELECTOR}, ${ASSISTANT_SELECTOR}, ${REPLY_SELECTOR}`;
+
+    function getThinkingElements() {
+        const root = getConversationRoot();
+
+        if (!root) return [];
+
+        // Never return question or answer content.
+        return [
+            ...root.querySelectorAll("[data-response-starting]")
+        ].filter(element =>
+            !element.matches(MESSAGE_SELECTOR) &&
+            !element.querySelector(MESSAGE_SELECTOR)
+        );
+    }
+
+    trackRoot();
+    refreshBaseline();
+
     document.addEventListener("click", handleClick, true);
+
+    approvalObserver.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [APPROVED_ATTRIBUTE]
+    });
 
     const timer = setInterval(monitor, CHECK_INTERVAL);
 
     function stopAdapter() {
-
         clearInterval(timer);
+        approvalObserver.disconnect();
 
         document.removeEventListener(
             "click", handleClick, true
         );
 
         active = null;
-        temporaryRoot = null;
+        menuTarget = null;
+        lastRoot = null;
+        lastRootPath = null;
+        lastRootNativeId = null;
+        staleRoot = null;
+        previousRepliesRoot = null;
+
+        previousReplies.clear();
     }
 
     stopAdapter.getThinkingElements = getThinkingElements;
 
     return stopAdapter;
 }
+
