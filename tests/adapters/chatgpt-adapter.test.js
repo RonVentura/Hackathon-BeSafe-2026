@@ -1089,3 +1089,179 @@ test("real controller: text swapped into an approved reply is hidden at once and
   assert.equal(reply(answer).getAttribute(ID), "id-2");
   assert.equal(isShown(answer), true);
 });
+
+// Approval reveals the whole reply container, so content the filter did not
+// receive must keep the reply hidden.
+async function answerWith(env, text, ...extra) {
+  const turn = assistantTurn(text);
+  reply(turn).append(...extra);
+  const stopButton = el("button", { "data-composer-submit": "", "aria-label": "Stop", "data-stop-label": "Stop" });
+  env.body.append(stopButton);
+  await env.tick();
+  env.root.append(turn);
+  await env.tick();
+  stopButton.remove();
+  await env.tick(SETTLE_TICKS);
+  return turn;
+}
+
+const uncheckedContent = {
+  "text outside the checked blocks": () => el("div", {}, "Unchecked text"),
+  "nested text outside the checked blocks": () => el("section", {}, [el("div", {}, [el("span", {}, "Unchecked text")])]),
+  "an image": () => el("div", {}, [el("img", { alt: "" })])
+};
+
+for (const [name, create] of Object.entries(uncheckedContent)) {
+  test(`real controller: a reply finishing with ${name} is never approved`, async () => {
+    const env = integrationSetup(() => decision("ALLOW"));
+    const answer = await answerWith(env, "Safe answer", create());
+    assert.equal(isShown(answer), false);
+
+    await env.tick(TIMEOUT_TICKS);
+    assert.deepEqual(env.checked, []);
+    assert.equal(isShown(answer), false);
+    assert.equal(env.statuses().at(-1), "ERROR");
+    assert.ok(wasBlocked(env.readAloud(answer)));
+  });
+
+  test(`real controller: ${name} added during the check is never approved`, async () => {
+    let finish;
+    const env = integrationSetup(() => new Promise(resolve => { finish = resolve; }));
+    const answer = await env.answer("Safe answer");
+    reply(answer).append(create());
+    finish(decision("ALLOW"));
+    await flushMicrotasks();
+
+    assert.equal(isShown(answer), false);
+    assert.equal(env.statuses().at(-1), "ERROR");
+    assert.ok(wasBlocked(env.readAloud(answer)));
+  });
+
+  test(`real controller: ${name} added after approval hides the reply at once`, async () => {
+    const env = integrationSetup(() => decision("ALLOW"));
+    const answer = await env.answer("Safe answer");
+    assert.equal(isShown(answer), true);
+
+    reply(answer).append(create());
+    await flushMicrotasks();
+    assert.equal(isShown(answer), false);
+    assert.ok(wasBlocked(env.readAloud(answer)));
+
+    await env.tick(TIMEOUT_TICKS);
+    assert.equal(isShown(answer), false);
+    assert.equal(env.statuses().at(-1), "ERROR");
+  });
+}
+
+test("extra content arriving together with the approval removes the approval", async () => {
+  const answer = assistantTurn("Safe answer");
+  setup("/c/a", [conversationRoot("a", [userTurn("Q"), answer])]);
+
+  approve(answer);
+  reply(answer).append(el("div", {}, "Unchecked text"));
+  await flushMicrotasks();
+
+  assert.equal(isShown(answer), false);
+});
+
+test("real controller: the role heading and empty elements do not prevent approval", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await answerWith(env, "Safe answer",
+    el("h4", { "data-conversation-role": "assistant" }, "ChatGPT said:"),
+    el("div", {}, " \n​"),
+    el("div", {}, [el("svg")]));
+
+  assert.deepEqual(env.checked, ["Safe answer"]);
+  assert.equal(isShown(answer), true);
+  assert.equal(env.readAloud(answer).defaultPrevented, false);
+});
+
+test("real controller: every text block in a reply is sent to the filter", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await answerWith(env, "First part",
+    el("div", { "data-dil-source-message-id": "msg-extra", "data-markdown-copy": "contents" }, "Second part"));
+
+  assert.deepEqual(env.checked, ["First part\nSecond part"]);
+  assert.equal(isShown(answer), true);
+});
+
+test("real controller: temporary extra content only delays the check", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const extra = el("div", {}, "Temporary");
+  const answer = await answerWith(env, "Safe answer", extra);
+  assert.deepEqual(env.checked, []);
+
+  extra.remove();
+  await env.tick(SETTLE_TICKS);
+  assert.deepEqual(env.checked, ["Safe answer"]);
+  assert.equal(isShown(answer), true);
+});
+
+test("real controller: a reply is reviewed again when extra content added after approval goes away", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await env.answer("Safe answer");
+  const extra = el("div", {}, "Temporary");
+  reply(answer).append(extra);
+  await flushMicrotasks();
+  assert.equal(isShown(answer), false);
+
+  extra.remove();
+  await env.tick(SETTLE_TICKS);
+  assert.deepEqual(env.checked, ["Safe answer", "Safe answer"]);
+  assert.equal(reply(answer).getAttribute(ID), "id-2");
+  assert.equal(isShown(answer), true);
+});
+
+// The URL is polled, so a result can arrive after the user has switched chats
+// but before the next tick, while the old chat is still displayed.
+const lateResults = {
+  ALLOW: () => decision("ALLOW"),
+  REWRITE: () => decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" })
+};
+const oldRootStates = {
+  displayed: () => {},
+  "hidden from assistive technology": env => env.root.setAttribute("aria-hidden", "true")
+};
+
+for (const [action, result] of Object.entries(lateResults)) {
+  for (const [state, prepare] of Object.entries(oldRootStates)) {
+    test(`real controller: a late ${action} after switching chats reveals nothing while the old root is ${state}`, async () => {
+      let finish;
+      const env = integrationSetup((_, call) => call === 1
+        ? new Promise(resolve => { finish = resolve; })
+        : decision("ALLOW"));
+      const answer = await env.answer("Old chat answer");
+
+      env.location.pathname = "/c/b";
+      prepare(env);
+      finish(result());
+      await flushMicrotasks();
+
+      assert.equal(env.bindings[0].readText(), null);
+      assert.equal(isShown(answer), false);
+      assert.equal(env.view.some(([name]) => name === "replacement"), false);
+
+      await env.tick();
+      assert.equal(isShown(answer), false);
+    });
+  }
+}
+
+test("real controller: a new chat saved during the check is still approved", async () => {
+  let finish;
+  const env = integrationSetup(() => new Promise(resolve => { finish = resolve; }));
+  env.location.pathname = "/";
+  await env.tick();
+  env.root.setAttribute("data-chatgpt-conversation-selection-target", "local-chatgpt-1");
+  await env.tick();
+  const answer = await env.answer("Safe answer");
+
+  env.location.pathname = "/c/saved";
+  finish(decision("ALLOW"));
+  await flushMicrotasks();
+  assert.equal(isShown(answer), true);
+
+  await env.tick();
+  assert.equal(isShown(answer), true);
+  assert.equal(env.readAloud(answer).defaultPrevented, false);
+});
