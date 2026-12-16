@@ -4,3 +4,9 @@ model-response:not([data-besafe-response-id][data-besafe-approved="true"]),
 [data-besafe-response-id]:not([data-besafe-approved="true"]) {
   display: none !important;
 }
+
+model-thoughts,
+.thoughts-container,
+[data-test-id*="thought" i] {
+  display: none !important;
+}
