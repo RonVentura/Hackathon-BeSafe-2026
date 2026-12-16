@@ -173,6 +173,12 @@ function startChatGPTAdapter(controller, initialToken) {
             : [];
     }
 
+    function findUncheckedReply(root) {
+        if (!root) return null;
+        return getReplies(root)
+            .find(reply => !reply.hasAttribute(ID_ATTRIBUTE)) || null;
+    }
+
     // Replies after the last user message, in document order.
     function getLatestReplies(root) {
         const elements = [...root.querySelectorAll(
@@ -790,6 +796,11 @@ function startChatGPTAdapter(controller, initialToken) {
         }
 
         wasStreaming = streaming;
+
+        if (!active && !streaming) {
+            const unchecked = findUncheckedReply(getConversationRoot());
+            if (unchecked) startResponse(unchecked, "");
+        }
 
         if (!active) {
             refreshBaseline();

@@ -275,6 +275,13 @@ function startGeminiAdapter(controller, initialToken) {
         );
 
         return latest[latest.length - 1] || null;
+
+    }
+
+    function findUncheckedReply(root) {
+        if (!root) return null;
+        return Array.from(root.querySelectorAll(RESPONSE_SELECTOR))
+            .find(reply => !reply.hasAttribute(ID_ATTRIBUTE)) || null;
     }
 
     function getInput(work) {
@@ -574,6 +581,11 @@ function startGeminiAdapter(controller, initialToken) {
         }
 
         wasStreaming = streaming;
+
+        if (!active && !streaming) {
+            const unchecked = findUncheckedReply(getConversationRoot());
+            if (unchecked) startResponse(unchecked, "");
+        }
 
         if (!active) return;
 
