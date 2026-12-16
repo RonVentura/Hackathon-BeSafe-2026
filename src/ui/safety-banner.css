@@ -1,19 +1,79 @@
 #besafe-banner {
   position: fixed;
-  top: 10px;
+  top: 0;
   left: 50%;
   transform: translateX(-50%);
-  border: 0;
-  border-radius: 999px;
-  padding: 5px 14px;
-  color: #fff;
-  font: 600 12.5px system-ui, sans-serif;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  margin: 0;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+  padding: 3px 12px 4px;
+  color: #1e3a8a;
+  font: 600 11.5px/1.2 system-ui, sans-serif;
+  box-shadow: 0 2px 6px rgb(15 23 42 / 8%);
+  backdrop-filter: blur(6px);
   z-index: 999999;
   direction: rtl;
-  cursor: pointer;
+  white-space: nowrap;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  cursor: default;
   user-select: none;
-  transition: background-color 0.25s ease;
+  opacity: 0.94;
+  transition: opacity 0.2s ease, box-shadow 0.2s ease;
+}
+
+#besafe-banner:hover,
+#besafe-banner:focus-visible {
+  opacity: 1;
+  box-shadow: 0 4px 12px rgb(15 23 42 / 14%);
+  outline: none;
+}
+
+.besafe-banner-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #64748b;
+  flex-shrink: 0;
+  margin-inline-end: 6px;
+}
+
+#besafe-banner[data-besafe-status="active"] .besafe-banner-dot {
+  background-color: #16a34a;
+  box-shadow: 0 0 0 2px rgb(22 163 74 / 20%);
+}
+
+.besafe-banner-icon {
+  font-size: 13px;
+  line-height: 1;
+  margin-inline-end: 4px;
+}
+
+.besafe-banner-label {
+  letter-spacing: 0.01em;
+}
+
+.besafe-banner-details {
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-weight: 500;
+  transition: max-width 0.28s ease, opacity 0.2s ease, margin-inline-start 0.28s ease;
+}
+
+#besafe-banner[data-besafe-status="unavailable"] .besafe-banner-details,
+#besafe-banner:hover .besafe-banner-details,
+#besafe-banner:focus-visible .besafe-banner-details {
+  max-width: 190px;
+  opacity: 0.85;
+  margin-inline-start: 6px;
 }
 
 .besafe-card {
