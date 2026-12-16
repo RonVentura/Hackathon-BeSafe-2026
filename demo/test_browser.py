@@ -24,10 +24,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chrome", type=Path, default=find_chrome(), help="Path to a Chromium browser executable")
     parser.add_argument("--inject", action="store_true", help="Load the same scripts directly if Chrome blocks CLI extension installation")
+    parser.add_argument("--screenshots", type=Path, help="Run interaction checks and save the five showcase PNGs")
     options = parser.parse_args()
     test_script = ROOT / "tests/streaming/demo-browser-checks.js"
     with tempfile.TemporaryDirectory(prefix="besafe-browser-") as temporary:
         temp = Path(temporary)
+        if options.screenshots:
+            with make_server(0, temp / "extension", inject=True) as server:
+                Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    subprocess.run(["node", str(ROOT / "demo/visual-checks.mjs"), str(options.chrome),
+                                    str(temp / "visual-profile"), f"http://127.0.0.1:{server.server_port}{DEMO_PATH}",
+                                    str(options.screenshots.resolve())], check=True)
+                finally:
+                    server.shutdown()
+            return
         with make_server(0, temp / "extension", test_script, options.inject) as server, \
              ThreadingHTTPServer(("127.0.0.1", 0), server.RequestHandlerClass) as other_origin:
             for fixture_server in (server, other_origin):
@@ -44,8 +55,11 @@ def main():
                 ]
             urls = [(name, f"http://127.0.0.1:{port}{path}") for name, port, path in cases]
             if options.inject:
-                startup_fixture = (ROOT / "tests/startup/banner-startup-check.html").as_uri()
-                urls += [(f"banner-startup-{mode}", f"{startup_fixture}?{mode}") for mode in ("success", "failure")]
+                startup_fixture = f"http://127.0.0.1:{server.server_port}/tests/startup/banner-startup-check.html"
+                urls += [(f"banner-startup-{mode}", f"{startup_fixture}?mode={mode}&ui={locale}")
+                         for mode, locale in (("success", "en"), ("failure", "he"))]
+                retry_fixture = f"http://127.0.0.1:{server.server_port}/tests/adapters/gemini-retry-check.html"
+                urls += [(f"gemini-retry-{locale}", f"{retry_fixture}?ui={locale}") for locale in ("en", "he")]
             try:
                 failed = False
                 for name, url in urls:

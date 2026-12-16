@@ -1,6 +1,33 @@
 /* Synthetic harness selectors. These are deliberately scoped to the demo package. */
 .thinking-block,
-thinking-overlay,
-fieldset:has(#mock-mode) {
+thinking-overlay {
   display: none !important;
+}
+
+/* Simulated chat surfaces follow the system theme. */
+@media (prefers-color-scheme: dark) {
+  :is(.skin-chatgpt, .skin-gemini) .site {
+    color-scheme: dark;
+    background: #191919;
+    color: #f5f5f5;
+  }
+
+  .site :is([data-user-message-bubble], user-query .query-text, .composer textarea, .turn-actions button) {
+    background: #303030;
+    color: #f5f5f5;
+  }
+
+  .site .composer,
+  .site :is(.composer textarea, .turn-actions button) {
+    border-color: #525252;
+  }
+
+  .site .composer textarea::placeholder {
+    color: #aaa;
+  }
+
+  .skin-chatgpt .site .composer button {
+    background: #f5f5f5;
+    color: #222222;
+  }
 }

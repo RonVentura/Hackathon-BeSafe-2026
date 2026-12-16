@@ -1,0 +1,88 @@
+<button id="demo-open" class="demo-open" type="button" aria-controls="demo-panel" aria-expanded="false" hidden>
+  <img src="{demo_path}guardian.svg" alt="" width="24" height="21">
+  <span data-demo-text="open">Open demo controls</span>
+</button>
+<aside id="demo-panel" class="demo-panel" data-test-panel aria-labelledby="demo-title">
+  <header class="demo-header">
+    <div class="demo-identity">
+      <img src="{demo_path}guardian.svg" alt="" width="42" height="37">
+      <div>
+        <h1 id="demo-title" data-demo-text="title">BeSafe Demo</h1>
+        <p data-demo-text="subtitle">Interactive protection showcase</p>
+      </div>
+    </div>
+    <button id="demo-close" class="demo-close" type="button" aria-controls="demo-panel" aria-expanded="true"
+      aria-label="Collapse demo controls" title="Collapse demo controls"><span aria-hidden="true">→</span></button>
+  </header>
+
+  <p class="demo-notice" data-demo-text="notice">These websites are simulated. BeSafe uses a mock filter for safety decisions.</p>
+
+  <section class="demo-config" aria-labelledby="demo-config-title">
+    <h2 id="demo-config-title" data-demo-text="configuration">Demo configuration</h2>
+    <label for="skin" data-demo-text="platform">AI platform</label>
+    <select id="skin">
+      <option value="chatgpt">ChatGPT</option>
+      <option value="gemini">Gemini</option>
+    </select>
+    <label for="scenario" data-demo-text="scenario">Test scenario</label>
+    <select id="scenario"></select>
+    <div class="demo-actions">
+      <button id="run" class="demo-primary" type="button" data-demo-text="run">Run scenario</button>
+      <button id="regen" type="button" data-demo-text="regenerate">Regenerate</button>
+      <button id="new-chat" type="button" data-demo-text="newChat">New chat</button>
+    </div>
+  </section>
+
+  <section class="demo-overview" aria-labelledby="demo-overview-title">
+    <div class="demo-overview-heading">
+      <h2 id="demo-overview-title" data-demo-text="overview">Scenario overview</h2>
+      <div class="demo-stream" role="status" aria-atomic="true">
+        <span id="demo-stream-label" data-demo-text="ready">Stream idle</span>
+      </div>
+    </div>
+    <dl id="demo-scenario-overview"></dl>
+    <!-- Keep the harness outputs available to its existing runtime. -->
+    <div id="scenario-info" hidden></div>
+    <b id="stream-state" hidden>idle</b>
+  </section>
+
+  <details id="demo-advanced" class="demo-advanced">
+    <summary data-demo-text="advanced">Advanced settings</summary>
+    <fieldset>
+      <legend data-demo-text="streaming">Streaming</legend>
+      <div class="demo-numbers">
+        <label><span data-demo-text="speed">Delay per chunk (ms)</span><input id="speed" type="number" min="0" value="40"></label>
+        <label><span data-demo-text="chunk">Chunk size (characters)</span><input id="chunk" type="number" min="1" value="6"></label>
+      </div>
+      <label for="render-mode" data-demo-text="render">Render mode</label>
+      <select id="render-mode">
+        <option value="rerender" data-demo-text="rerender">Re-render all content (React-style)</option>
+        <option value="append" data-demo-text="append">Append text nodes</option>
+      </select>
+      <label class="demo-check"><input id="thinking" type="checkbox" checked><span data-demo-text="thinking">Include thinking block</span></label>
+      <label class="demo-check"><input id="canary" type="checkbox"><span data-demo-text="canary">Add raw-text test markers</span></label>
+      <label class="demo-check"><input id="net-error" type="checkbox"><span data-demo-text="netError">Simulate a network error on the next stream</span></label>
+    </fieldset>
+    <fieldset aria-describedby="demo-mock-note">
+      <legend data-demo-text="mock">Harness mock settings</legend>
+      <p id="demo-mock-note" data-demo-text="mockNote">These harness settings do not change the scripted replies or BeSafe’s mock decisions.</p>
+      <label for="mock-mode" data-demo-text="mode">Mock mode</label>
+      <select id="mock-mode">
+        <option value="auto" data-demo-text="auto">Automatic · expected scenario result</option>
+        <option value="ALLOW" data-demo-text="alwaysAllow">Always allow</option>
+        <option value="BLOCK" data-demo-text="alwaysBlock">Always block</option>
+        <option value="REWRITE" data-demo-text="alwaysAdapt">Always rewrite</option>
+        <option value="ERROR" data-demo-text="serverError">Error (HTTP 500)</option>
+        <option value="TIMEOUT" data-demo-text="timeout">Timeout (no response)</option>
+        <option value="SLOW" data-demo-text="slow">Slow (5 seconds)</option>
+      </select>
+      <label for="mock-delay" data-demo-text="mockDelay">Mock delay (ms)</label>
+      <input id="mock-delay" type="number" min="0" value="600">
+    </fieldset>
+  </details>
+
+  <section class="demo-conversations" aria-labelledby="demo-conversations-title">
+    <h2 id="demo-conversations-title" data-demo-text="conversations">Conversations</h2>
+    <nav id="conversations" aria-labelledby="demo-conversations-title"></nav>
+  </section>
+</aside>

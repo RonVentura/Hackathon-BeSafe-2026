@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <title>BeSafe synthetic banner startup regression</title>
   <link rel="stylesheet" href="../../src/ui/response-protection.css">
+  <link rel="stylesheet" href="../../src/ui/brand-tokens.css">
   <link rel="stylesheet" href="../../src/ui/safety-banner.css">
-  <style>.besafe-banner-details { transition: none; }</style>
 </head>
 <body>
   <div data-chatgpt-assistant-response>Synthetic untagged ChatGPT reply</div>
@@ -18,7 +18,7 @@
   <script src="../../src/response-approval.js"></script>
   <script src="../../src/response-controller.js"></script>
   <script>
-    const startupFailed = location.search === "?failure";
+    const startupFailed = new URLSearchParams(location.search).get("mode") === "failure";
     const geminiReply = document.querySelector("model-response");
     const nativeReplies = document.querySelectorAll("[data-chatgpt-assistant-response], model-response");
     const findBanner = () => document.getElementById("besafe-banner");
@@ -59,16 +59,15 @@
         expect(hiddenBeforeStartup, "Native replies visible before startup");
         expect(bannerAbsentDuringStartup, "Banner mounted before the adapter finished initializing");
         const banner = findBanner();
-        const status = startupFailed ? "לא זמין" : "פעיל";
+        const status = startupFailed ? "לא זמין" : "Active";
         const expectedColor = startupFailed ? "rgb(100, 116, 139)" : "rgb(22, 163, 74)";
-        expect(banner?.getAttribute("role") === "status", "Missing accessible banner status");
-        expect(banner.getAttribute("aria-label") === "BeSafe " + status, "Incorrect accessible startup status");
+        expect(banner.lang === (startupFailed ? "he" : "en") && banner.dir === (startupFailed ? "rtl" : "ltr"),
+          "Incorrect startup language or direction");
+        const details = banner.querySelector('[role="status"]');
+        expect(details?.textContent === status && details.getBoundingClientRect().width > 0,
+          "Incorrect visible and accessible startup status");
         expect(getComputedStyle(banner.querySelector(".besafe-banner-dot")).backgroundColor === expectedColor,
           "Incorrect indicator color");
-        if (!startupFailed) banner.focus();
-        const details = banner.querySelector(".besafe-banner-details");
-        expect(details.textContent === "• " + status && details.getBoundingClientRect().width > 0 &&
-          Number(getComputedStyle(details).opacity) > 0, "Incorrect visible startup status");
 
         if (startupFailed) {
           expect(repliesHidden(), "Initialization failure exposed a reply");

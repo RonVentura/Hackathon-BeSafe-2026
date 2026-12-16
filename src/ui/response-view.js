@@ -31,14 +31,10 @@ function createResponseView(controller) {
     const presentation = state.presentation;
     if (!presentation) return;
 
-    if (presentation.status) {
-      const onRetry = presentation.canRetry ? () => retry(responseId, card) : undefined;
-      const card = createBeSafeStatusCard(presentation.status, onRetry, presentation.body);
-      state.card = card;
-    } else {
-      state.card = createBeSafeReplacementCard(presentation.text);
-    }
-    reply.insertAdjacentElement("afterend", state.card);
+    const onRetry = presentation.canRetry ? () => retry(responseId, card) : undefined;
+    const card = createBeSafeResponseCard(presentation, onRetry);
+    state.card = card;
+    reply.insertAdjacentElement("afterend", card);
   }
 
   async function retry(responseId, card) {
@@ -92,15 +88,19 @@ function createResponseView(controller) {
         presentation: {
           status,
           canRetry: status === "ERROR" && options?.canRetry === true,
-          body: options?.body
+          body: options?.body,
+          locale: options?.locale
         }
       });
     },
     showOriginalResponse(responseId) {
       update(responseId, { approved: true, presentation: null });
     },
-    showReplacement(responseId, text) {
-      update(responseId, { approved: false, presentation: { text } });
+    showReplacement(responseId, text, options) {
+      update(responseId, {
+        approved: false,
+        presentation: { body: text, locale: options?.locale, kind: options?.kind ?? "adapted" }
+      });
     },
     discardResponse(responseId) {
       const state = responses.get(responseId);
@@ -108,4 +108,92 @@ function createResponseView(controller) {
       state?.card?.remove();
     }
   };
+}
+
+function createBeSafeResponseCard({ status, kind, body, locale }, onRetry) {
+  const localization = BESAFE_LOCALIZATION;
+  const { lang, dir } = localization.getPresentation();
+  const message = key => localization.getUiMessage(key);
+  const state = status?.toLowerCase() ?? kind;
+
+  const card = document.createElement("div");
+  card.className = `besafe-card besafe-card--${state}`;
+  card.dataset.besafeBrand = "";
+  card.lang = lang;
+  card.dir = dir;
+
+  if (kind !== "adapted") {
+    const title = document.createElement("div");
+    title.className = "besafe-card-title";
+    if (status) title.setAttribute("role", "status");
+    if (status === "CHECKING" || status === "RECHECKING") {
+      const indicator = document.createElement("span");
+      indicator.className = "besafe-card-loading";
+      indicator.setAttribute("aria-hidden", "true");
+      title.append(indicator);
+    } else if (kind === "refusal" || status === "ERROR") {
+      const symbol = kind === "refusal"
+        ? "M8 1.5 13.5 4v3.2c0 3-2.2 5.5-5.5 7.3-3.3-1.8-5.5-4.3-5.5-7.3V4L8 1.5Z"
+        : "M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM8 7.5v3.5M8 5h.01";
+      const svg = "http://www.w3.org/2000/svg";
+      const icon = document.createElementNS(svg, "svg");
+      icon.classList.add("besafe-card-icon");
+      icon.setAttribute("viewBox", "0 0 16 16");
+      icon.setAttribute("aria-hidden", "true");
+      icon.setAttribute("focusable", "false");
+      const path = document.createElementNS(svg, "path");
+      path.setAttribute("d", symbol);
+      icon.append(path);
+      title.append(icon);
+    }
+    const label = document.createElement("span");
+    label.textContent = message(status ? `status_${state}_title` : "replacement_refusal_title");
+    title.append(label);
+    card.append(title);
+  }
+
+  const content = body ?? (status === "ERROR" ? message(onRetry ? "status_error_retry_body" : "status_error_body") : "");
+  if (content) {
+    const bodyEl = document.createElement("div");
+    bodyEl.className = "besafe-card-body";
+    if (locale) {
+      const presentation = localization.getPresentation(locale);
+      bodyEl.lang = presentation.lang;
+      bodyEl.dir = presentation.dir;
+    } else if (kind === "adapted") {
+      bodyEl.lang = "";
+      bodyEl.dir = "auto";
+    }
+    bodyEl.textContent = content;
+    card.append(bodyEl);
+  }
+
+  if (kind === "adapted") {
+    const attribution = document.createElement("div");
+    attribution.className = "besafe-card-attribution";
+    const mascot = document.createElement("img");
+    mascot.src = chrome.runtime.getURL("assets/brand/besafe-mascot.svg");
+    mascot.alt = "";
+    mascot.draggable = false;
+    attribution.append(mascot, message("replacement_adapted_title"));
+    card.append(attribution);
+  }
+
+  if (onRetry) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "besafe-card-retry";
+    button.textContent = message("retry_button");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await onRetry();
+      } finally {
+        button.disabled = false;
+      }
+    });
+    card.append(button);
+  }
+
+  return card;
 }

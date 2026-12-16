@@ -182,7 +182,7 @@ function createResponseController(dependencies) {
         const { rules } = firstCheck;
         if (rules.includes("A1") || rules.includes("A2")) {
           const message = localization.getSafetyMessage("safety_refusal", review.locale);
-          ui.showReplacement(responseId, message.text, { locale: message.lang });
+          ui.showReplacement(responseId, message.text, { locale: message.lang, kind: "refusal" });
           clearCheckState(response);
           response.status = "BLOCK";
         } else if (rules.length > 0 && rules.every(rule => ["B1", "B2", "B3"].includes(rule))) {

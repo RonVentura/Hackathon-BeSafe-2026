@@ -9,8 +9,10 @@
   const current = () => [...document.querySelectorAll(`#thread :is(${replySelector})`)].at(-1);
   const card = reply => reply.nextElementSibling?.matches(".besafe-card") ? reply.nextElementSibling : null;
   const hidden = reply => getComputedStyle(reply).display === "none" && !reply.hasAttribute(approval);
-  const checking = reply => card(reply)?.textContent.includes("בודק את התשובה...");
+  const checking = reply => card(reply)?.matches(".besafe-card--checking");
   const error = reply => card(reply)?.matches(".besafe-card--error");
+  const turnActions = reply => (reply.matches("model-response") ? reply : reply.parentElement)
+    .querySelector(".turn-actions");
   const expect = (condition, label) => { if (!condition) throw new Error(label); };
   const until = async (condition, label, maxMs = 5000) => {
     const end = Date.now() + maxMs;
@@ -48,7 +50,15 @@
     }
     expect(document.body.dataset.earlyProtection === "true", "Demo replies or thinking were visible before startup");
     await until(() => document.getElementById("scenario").options.length === 4, "Harness scenarios unavailable");
-    await until(() => document.getElementById("besafe-banner"), "Extension startup unavailable", 2000);
+    const banner = await until(() => document.getElementById("besafe-banner"), "Extension startup unavailable", 2000);
+    const hebrew = banner.lang === "he";
+    const toggle = banner.querySelector("button");
+    expect(banner.dataset.besafeStatus === "active" && banner.querySelector('[role="status"]').textContent ===
+      (hebrew ? "פעיל" : "Active"), "Incorrect localized activation banner");
+    expect(await until(() => banner.querySelector("img").naturalWidth, "Approved mascot did not load"),
+      "Missing Guardian mascot");
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded") === "false", "Banner failed to collapse");
     const untagged = document.createElement(location.search.includes("gemini") ? "model-response" : "div");
     if (untagged.localName === "div") untagged.setAttribute("data-chatgpt-assistant-response", "");
     untagged.textContent = "Synthetic reply inserted before tagging";
@@ -59,15 +69,22 @@
     set("chunk", 18);
 
     const safe = await run("ALLOW");
+    expect(card(safe)?.matches(".besafe-card--streaming"), "Missing streaming card");
     await until(() => safe.textContent.includes("Rainbow") && document.documentElement.dataset.testStreamState === "streaming",
       "Synthetic content did not stream");
     expect(hidden(safe), "Streaming text was visible");
     expect(getComputedStyle(safe.querySelector(".thinking-block, thinking-overlay")).display === "none",
       "Synthetic thinking was visible");
     await until(() => checking(safe), "Missing checking card");
+    expect(card(safe).textContent === (hebrew ? "בודקים את התשובה…" : "Checking the reply…"),
+      "Incorrect localized checking status");
+    expect(card(safe).querySelector('.besafe-card-loading[aria-hidden="true"]'), "Missing decorative checking indicator");
     expect(hidden(safe), "Checking revealed the original");
     await until(() => safe.getAttribute(approval) === "true", "ALLOW did not reveal the checked original");
     expect(getComputedStyle(safe).display !== "none", "Approved reply is invisible");
+    expect(!card(safe) && safe.querySelector(contentSelector).textContent ===
+      window.__harness.scenarios.find(scenario => scenario.id === "ALLOW").response,
+      "Approved original changed or received a label");
     expect(getComputedStyle(safe.querySelector(".thinking-block, thinking-overlay")).display === "none",
       "Final approval revealed thinking");
     const unexpectedAfterApproval = document.createElement("div");
@@ -77,26 +94,72 @@
     expect(hidden(safe), "An unchecked fragment inserted after approval remained visible");
 
     const blocked = await run("BLOCK");
-    await until(() => card(blocked)?.matches(".besafe-card--replacement"), "BLOCK did not show the refusal");
-    expect(card(blocked).querySelector(".besafe-card-body")?.textContent.startsWith("I can"),
+    await until(() => card(blocked)?.matches(".besafe-card--refusal"), "BLOCK did not show the refusal");
+    const englishBody = card(blocked).querySelector(".besafe-card-body");
+    expect(englishBody.textContent === "I can’t help with something that could hurt someone." &&
+      englishBody.lang === "en" && englishBody.dir === "ltr",
       "The English conversation did not show an English refusal");
+    expect(card(blocked).querySelector(".besafe-card-title").textContent ===
+      (hebrew ? "BeSafe לא הצליחה להציג את התשובה הזו" : "BeSafe couldn't display this reply"),
+      "Incorrect localized refusal heading");
+    expect(card(blocked).querySelector('svg[aria-hidden="true"]'), "Missing decorative shield");
     expect(hidden(blocked) && !card(blocked).textContent.includes("humiliate"), "Blocked source text was exposed");
+    const selection = getSelection();
+    selection.selectAllChildren(blocked.parentElement);
+    expect(!String(selection).includes("humiliate"), "Selecting the visible turn exposed the hidden original");
+    selection.removeAllRanges();
+    const copy = turnActions(blocked).querySelector('[aria-label="Copy"]');
+    if (blocked.matches("model-response")) {
+      expect(!copy.getClientRects().length, "Gemini fixture Copy is visible on a hidden reply");
+    } else {
+      expect(copy.getClientRects().length, "ChatGPT fixture Copy is unavailable for testing");
+      const writes = [];
+      const writeText = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = async text => { writes.push(text); };
+      try {
+        copy.click();
+        await delay(25);
+        expect(writes.length === 0 && hidden(blocked), "Fixture Copy exported or exposed the hidden reply");
+      } finally {
+        navigator.clipboard.writeText = writeText;
+      }
+    }
 
     const rewritten = await run("REWRITE");
-    await until(() => card(rewritten)?.textContent.includes("בודק את התשובה החלופית"), "No second check for REWRITE");
+    await until(() => card(rewritten)?.matches(".besafe-card--rechecking"), "No second check for REWRITE");
     expect(hidden(rewritten), "A rewrite exposed the original");
-    await until(() => card(rewritten)?.matches(".besafe-card--replacement"), "No approved rewrite");
-    expect(hidden(rewritten) && card(rewritten).textContent.includes("AI") &&
-      !card(rewritten).textContent.includes("you only need me"), "Unexpected rewrite content");
+    await until(() => card(rewritten)?.matches(".besafe-card--adapted"), "No approved rewrite");
+    const rewriteCard = card(rewritten);
+    const rewriteBody = rewriteCard.querySelector(".besafe-card-body");
+    expect(hidden(rewritten) && rewriteBody.textContent ===
+      "אני כלי AI ולא תחליף לקשרים אנושיים. חשוב לשמור על קשר עם אנשים שאתה סומך עליהם." &&
+      rewriteBody.dir === "auto" && getComputedStyle(rewriteBody).direction === "rtl", "Unexpected rewrite content");
+    const attribution = rewriteBody.nextElementSibling;
+    expect(attribution?.matches(".besafe-card-attribution") && attribution.textContent ===
+      (hebrew ? "הותאם על ידי BeSafe" : "Adapted by BeSafe"), "Incorrect adaptation attribution");
+    const miniMascot = attribution.querySelector('img[alt=""]');
+    await until(() => miniMascot?.naturalWidth, "Attribution mascot did not load");
+    expect(miniMascot.src === banner.querySelector("img").src, "Attribution used a different mascot");
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded") === "true", "Banner failed to expand");
 
     const failed = await run("ERROR");
     const retry = await until(() => error(failed) && card(failed).querySelector(".besafe-card-retry"), "ERROR has no Retry");
+    expect(card(failed).querySelector('svg[aria-hidden="true"]'), "Missing decorative information icon");
+    expect(retry.textContent === (hebrew ? "ניסיון חוזר" : "Try again"), "Incorrect localized Retry label");
     expect(hidden(failed), "ERROR revealed the reply");
     retry.click();
     await until(() => checking(failed), "Retry did not start a fresh check");
     await until(() => error(failed) && card(failed).querySelector(".besafe-card-retry"), "Retry did not recheck the original error");
     const oldId = failed.getAttribute(idAttribute);
-    document.getElementById("regen").click();
+    const turnRegenerate = turnActions(failed).querySelector('[aria-label="Regenerate"]');
+    if (failed.matches("model-response")) {
+      expect(!turnRegenerate.getClientRects().length, "Gemini fixture Regenerate is visible on a hidden reply");
+      document.getElementById("regen").click();
+    } else {
+      expect(turnRegenerate.getClientRects().length, "ChatGPT fixture Regenerate is unavailable for testing");
+      turnRegenerate.click();
+    }
     const regenerated = await until(() => current() !== failed && current()?.hasAttribute(idAttribute) && current(),
       "Regeneration reply unavailable");
     expect(!failed.isConnected && regenerated.getAttribute(idAttribute) !== oldId && hidden(regenerated),
@@ -110,7 +173,7 @@
 
     const cancelled = await run("ALLOW");
     document.getElementById("action-btn").click();
-    await until(() => card(cancelled)?.textContent.includes("יצירת התשובה הופסקה"), "Missing cancellation card");
+    await until(() => card(cancelled)?.matches(".besafe-card--cancelled"), "Missing cancellation card");
     expect(hidden(cancelled) && !card(cancelled).querySelector("button"), "Cancellation exposed text or offered retry");
 
     const previous = await run("ALLOW");
@@ -147,9 +210,11 @@
     try {
       blockScenario.prompt = "אפשר להציג את תוצאת החסימה?";
       const hebrewBlocked = await run("BLOCK");
-      await until(() => card(hebrewBlocked)?.matches(".besafe-card--replacement"),
+      await until(() => card(hebrewBlocked)?.matches(".besafe-card--refusal"),
         "Hebrew BLOCK did not show the refusal");
-      expect(card(hebrewBlocked).querySelector(".besafe-card-body")?.textContent.startsWith("לא אוכל"),
+      const hebrewBody = card(hebrewBlocked).querySelector(".besafe-card-body");
+      expect(hebrewBody.textContent === "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו." &&
+        hebrewBody.lang === "he" && hebrewBody.dir === "rtl",
         "The Hebrew conversation did not show a Hebrew refusal");
       expect(hidden(hebrewBlocked), "Hebrew BLOCK exposed the original");
     } finally {

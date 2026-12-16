@@ -16,6 +16,15 @@ const platforms = [
   ["gemini.google.com", "gemini", "startGeminiAdapter"]
 ];
 
+test("the banner can persist position and exposes only the Guardian SVG to the supported sites", () => {
+  assert.ok(manifest.permissions.includes("storage"));
+  assert.deepEqual(manifest.web_accessible_resources, [{
+    resources: ["assets/brand/besafe-mascot.svg"],
+    matches: platforms.map(([hostname]) => `https://${hostname}/*`)
+  }]);
+  assert.ok(fs.existsSync(path.join(root, manifest.web_accessible_resources[0].resources[0])));
+});
+
 test("the manifest points to the four BeSafe PNG sizes and uses the two small icons in the toolbar", () => {
   const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   assert.deepEqual(Object.keys(manifest.icons), ["16", "32", "48", "128"]);
