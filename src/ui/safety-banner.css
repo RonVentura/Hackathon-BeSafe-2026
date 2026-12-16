@@ -1,133 +1,255 @@
+:is(#besafe-banner, .besafe-card[data-besafe-brand]) {
+  color-scheme: light dark;
+  --besafe-surface: light-dark(var(--besafe-brand-white), #242424);
+  --besafe-text: light-dark(var(--besafe-brand-ink), #f5f5f5);
+  --besafe-secondary-text: light-dark(#565058, #d0c8ce);
+  --besafe-border: light-dark(#ded5db, #50494e);
+  --besafe-accent-text: light-dark(#90245b, var(--besafe-brand-mascot-accent));
+  --besafe-control: light-dark(var(--besafe-brand-surface), #3a2933);
+  --besafe-control-hover: light-dark(#fae0eb, #503446);
+  --besafe-focus: light-dark(#96245d, var(--besafe-brand-mascot-accent));
+}
+
+:where(:scope, body):is(.light, .light-theme, [data-theme="light"]) :is(#besafe-banner, .besafe-card[data-besafe-brand]) {
+  color-scheme: light;
+}
+
+:where(:scope, body):is(.dark, .dark-theme, [data-theme="dark"]) :is(#besafe-banner, .besafe-card[data-besafe-brand]) {
+  color-scheme: dark;
+}
+
 #besafe-banner {
+  --besafe-banner-default-top: 88px;
   position: fixed;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  margin: 0;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-top: 0;
-  border-radius: 0 0 12px 12px;
-  padding: 3px 12px 4px;
-  color: #1e3a8a;
-  font: 600 11.5px/1.2 system-ui, sans-serif;
-  box-shadow: 0 2px 6px rgb(15 23 42 / 8%);
-  backdrop-filter: blur(6px);
+  inset-inline-end: 16px;
+  inset-block-start: var(--besafe-banner-default-top);
   z-index: 999999;
-  direction: rtl;
-  white-space: nowrap;
-  max-width: calc(100vw - 32px);
-  overflow: hidden;
-  cursor: default;
-  user-select: none;
-  opacity: 0.94;
-  transition: opacity 0.2s ease, box-shadow 0.2s ease;
-}
-
-#besafe-banner:hover,
-#besafe-banner:focus-visible {
-  opacity: 1;
-  box-shadow: 0 4px 12px rgb(15 23 42 / 14%);
-  outline: none;
-}
-
-.besafe-banner-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: #64748b;
-  flex-shrink: 0;
-  margin-inline-end: 6px;
-}
-
-#besafe-banner[data-besafe-status="active"] .besafe-banner-dot {
-  background-color: #16a34a;
-  box-shadow: 0 0 0 2px rgb(22 163 74 / 20%);
-}
-
-.besafe-banner-icon {
-  font-size: 13px;
-  line-height: 1;
-  margin-inline-end: 4px;
-}
-
-.besafe-banner-label {
-  letter-spacing: 0.01em;
-}
-
-.besafe-banner-details {
-  display: inline-block;
-  max-width: 0;
-  opacity: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font-weight: 500;
-  transition: max-width 0.28s ease, opacity 0.2s ease, margin-inline-start 0.28s ease;
-}
-
-#besafe-banner[data-besafe-status="unavailable"] .besafe-banner-details,
-#besafe-banner:hover .besafe-banner-details,
-#besafe-banner:focus-visible .besafe-banner-details {
-  max-width: 190px;
-  opacity: 0.85;
-  margin-inline-start: 6px;
-}
-
-.besafe-card {
-  --besafe-background: #f8fafc;
-  --besafe-border: #cbd5e1;
-  --besafe-accent: #475569;
-  background-color: var(--besafe-background);
-  border: 1px solid var(--besafe-border);
-  border-right: 4px solid var(--besafe-accent);
-  border-radius: 12px;
-  padding: 12px 16px;
-  margin: 8px 0;
-  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   box-sizing: border-box;
-  font-family: system-ui, sans-serif;
-  direction: rtl;
-  text-align: right;
+  max-inline-size: max(0px, calc(100% - 16px));
+  padding-block: 3px;
+  padding-inline: 6px;
+  border: 1px solid var(--besafe-border);
+  border-radius: 12px;
+  background: var(--besafe-surface);
+  color: var(--besafe-text);
+  font: 500 13px/1.25 var(--besafe-brand-font);
+  writing-mode: horizontal-tb;
+  text-align: start;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
 
-.besafe-card--error {
-  --besafe-background: #fffbeb;
-  --besafe-border: #fde68a;
-  --besafe-accent: #b45309;
+#besafe-banner[data-besafe-dragging],
+#besafe-banner[data-besafe-dragging] .besafe-banner-toggle {
+  cursor: grabbing;
 }
 
-.besafe-card--replacement {
-  --besafe-accent: #1e3a8a;
+#besafe-banner .besafe-banner-grip {
+  color: var(--besafe-secondary-text);
+  font-size: 15px;
 }
 
-.besafe-card-title {
-  color: var(--besafe-accent);
-  font-size: 13.5px;
+#besafe-banner-details {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+#besafe-banner .besafe-banner-label {
+  display: block;
   font-weight: 700;
 }
 
-.besafe-card-body {
-  margin-top: 6px;
-  color: #1e293b;
-  font-size: 14px;
-  line-height: 1.55;
-  white-space: pre-wrap;
+#besafe-banner-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-block-start: 2px;
+  color: var(--besafe-secondary-text);
+  font-size: 12px;
 }
 
-.besafe-card-retry {
-  margin-top: 10px;
-  background-color: var(--besafe-accent);
-  color: #fff;
-  border: 0;
+#besafe-banner .besafe-banner-dot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: light-dark(#64748b, #a2a2a2);
+}
+
+#besafe-banner[data-besafe-status="active"] .besafe-banner-dot {
+  background: var(--besafe-brand-active);
+}
+
+#besafe-banner .besafe-banner-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-inline-size: 40px;
+  min-block-size: 40px;
+  margin: 0;
+  padding: 2px 5px;
+  appearance: none;
+  border: 1px solid transparent;
   border-radius: 8px;
-  padding: 6px 14px;
-  font: 600 12.5px system-ui, sans-serif;
+  background: var(--besafe-control);
+  color: var(--besafe-accent-text);
   cursor: pointer;
 }
 
-.besafe-card-retry:disabled {
+#besafe-banner .besafe-banner-mascot {
+  inline-size: 35px;
+  block-size: 31px;
+  object-fit: contain;
+}
+
+#besafe-banner .besafe-banner-chevron {
+  inline-size: 5px;
+  block-size: 5px;
+  margin-inline: 2px;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: translateY(1px) rotate(225deg);
+}
+
+#besafe-banner:dir(rtl) .besafe-banner-chevron {
+  transform: translateY(1px) rotate(135deg);
+}
+
+#besafe-banner[data-besafe-collapsed] :is(.besafe-banner-grip, .besafe-banner-chevron) {
+  display: none;
+}
+
+#besafe-banner .besafe-banner-visually-hidden,
+#besafe-banner[data-besafe-collapsed] #besafe-banner-details {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.besafe-card[data-besafe-brand] {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-block: 12px;
+  padding-inline: 15px;
+  margin-block: 8px;
+  border: 1px solid var(--besafe-border);
+  border-inline-start: 3px solid var(--besafe-brand-primary);
+  border-radius: 10px;
+  background: var(--besafe-surface);
+  color: var(--besafe-text);
+  font-family: system-ui, "Segoe UI", Arial, sans-serif;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.6;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.besafe-card[data-besafe-brand] :is(.besafe-card-icon, .besafe-card-loading) {
+  align-self: center;
+  flex: none;
+  inline-size: 15px;
+  block-size: 15px;
+  color: var(--besafe-secondary-text);
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-loading {
+  box-sizing: border-box;
+  border: 1.5px solid var(--besafe-border);
+  border-block-start-color: var(--besafe-accent-text);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .besafe-card[data-besafe-brand] .besafe-card-loading {
+    animation: besafe-loading 0.9s linear infinite;
+  }
+}
+
+@keyframes besafe-loading {
+  to { transform: rotate(1turn); }
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-body {
+  white-space: break-spaces;
+  unicode-bidi: plaintext;
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-title + .besafe-card-body {
+  margin-block-start: 5px;
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-attribution {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 9px;
+  color: var(--besafe-secondary-text);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-attribution img {
+  flex: none;
+  inline-size: 16px;
+  block-size: 14px;
+  object-fit: contain;
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-retry {
+  min-block-size: 32px;
+  margin-block-start: 10px;
+  padding: 3px 11px;
+  appearance: none;
+  border: 1px solid var(--besafe-border);
+  border-radius: 7px;
+  background: var(--besafe-control);
+  color: var(--besafe-accent-text);
+  font: 650 13px/1.4 var(--besafe-brand-font);
+  cursor: pointer;
+}
+
+#besafe-banner .besafe-banner-toggle:hover,
+.besafe-card[data-besafe-brand] .besafe-card-retry:hover:enabled {
+  border-color: var(--besafe-brand-hover);
+  background: var(--besafe-control-hover);
+}
+
+#besafe-banner .besafe-banner-toggle:focus-visible,
+.besafe-card[data-besafe-brand] .besafe-card-retry:focus-visible {
+  outline: 2px solid var(--besafe-focus);
+  outline-offset: 1px;
+}
+
+.besafe-card[data-besafe-brand] .besafe-card-retry:disabled {
   cursor: wait;
 }

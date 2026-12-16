@@ -16,14 +16,38 @@ const platforms = [
   ["gemini.google.com", "gemini", "startGeminiAdapter"]
 ];
 
+test("the banner can persist position and exposes only the Guardian SVG to the supported sites", () => {
+  assert.ok(manifest.permissions.includes("storage"));
+  assert.deepEqual(manifest.web_accessible_resources, [{
+    resources: ["assets/brand/besafe-mascot.svg"],
+    matches: platforms.map(([hostname]) => `https://${hostname}/*`)
+  }]);
+  assert.ok(fs.existsSync(path.join(root, manifest.web_accessible_resources[0].resources[0])));
+});
+
+test("the manifest points to the four BeSafe PNG sizes and uses the two small icons in the toolbar", () => {
+  const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.deepEqual(Object.keys(manifest.icons), ["16", "32", "48", "128"]);
+  for (const [size, file] of Object.entries(manifest.icons)) {
+    const png = fs.readFileSync(path.join(root, file));
+    assert.ok(png.subarray(0, 8).equals(pngSignature), file);
+    assert.equal(png.toString("ascii", 12, 16), "IHDR", file);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [Number(size), Number(size)], file);
+    assert.equal(png.readUInt8(25), 6, `${file} should have an alpha channel`);
+  }
+  assert.deepEqual(manifest.action.default_icon, { 16: manifest.icons[16], 32: manifest.icons[32] });
+});
+
 for (const [hostname, platform] of platforms) {
   test(`manifest loads protection and the matching ${platform} scripts before startup`, () => {
     const entry = manifest.content_scripts.find(script => script.matches.includes(`https://${hostname}/*`));
     assert.ok(entry);
     assert.ok(entry.css.includes("src/ui/response-protection.css"));
+    assert.ok(entry.css.includes("src/ui/brand-tokens.css"));
     assert.notEqual(entry.run_at, "document_start", "the view needs an initialized document body");
     assert.deepEqual(entry.js, [
       "src/response-contracts.js",
+      "src/localization.js",
       "src/ui/safety-banner.js",
       "src/ui/response-view.js",
       "src/response-approval.js",

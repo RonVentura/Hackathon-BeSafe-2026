@@ -1,0 +1,19 @@
+{
+  "extension_name": { "message": "BeSafe" },
+  "brand_tagline": { "message": "Curiosity without fear." },
+  "banner_active": { "message": "פעיל" },
+  "banner_unavailable": { "message": "לא זמין" },
+  "banner_collapse": { "message": "כיווץ BeSafe" },
+  "banner_expand": { "message": "הרחבת BeSafe" },
+  "banner_move_hint": { "message": "אפשר לגרור את BeSafe או להזיז אותו בעזרת מקשי החצים." },
+  "status_streaming_title": { "message": "ממתינים לסיום התשובה…" },
+  "status_checking_title": { "message": "בודקים את התשובה…" },
+  "status_rechecking_title": { "message": "בודקים את התשובה החלופית…" },
+  "status_error_title": { "message": "לא הצלחנו לבדוק את התשובה כרגע" },
+  "status_cancelled_title": { "message": "יצירת התשובה הופסקה" },
+  "replacement_refusal_title": { "message": "BeSafe לא הצליחה להציג את התשובה הזו" },
+  "replacement_adapted_title": { "message": "הותאם על ידי BeSafe" },
+  "status_error_body": { "message": "התשובה לא הוצגה." },
+  "status_error_retry_body": { "message": "התשובה לא הוצגה. אפשר לנסות שוב בעוד רגע." },
+  "retry_button": { "message": "ניסיון חוזר" }
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 210" role="img" aria-labelledby="title">
+  <title id="title">BeSafe’s smiling AI Guardian</title>
+  <path id="spark" d="m50 21 11 22M20 44l22 13M13 81h23"
+        fill="none" stroke="#E05297" stroke-width="12" stroke-linecap="round"/>
+  <g id="guardian">
+    <path d="M83 88c-13 5-21 14-33 19-7 3-8 11-5 21 10 32 40 59 72 66
+             33 8 66-7 86-36l13-65-60-23z" fill="#F4A9CB"/>
+    <path d="M121 165c-2 14 2 41 17 42 11 1 36-17 48-32l-27-15z" fill="#E05297"/>
+    <path d="M154 30v32" stroke="#222222" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="154" cy="20" r="16" fill="#222222"/>
+    <path d="M78 81c22-14 51-22 76-22 25 0 54 8 76 22 2 2 2 6 2 10
+             0 44-26 82-73 97-3 1-7 1-10 0-47-15-73-53-73-97 0-4 0-8 2-10z"
+          fill="#FFFFFF" stroke="#222222" stroke-width="12" stroke-linejoin="round"/>
+    <g fill="none" stroke="#222222" stroke-linecap="round" stroke-width="8">
+      <path d="M114 111c4-11 15-11 19 0"/>
+      <path d="M176 111c4-11 15-11 19 0"/>
+      <path d="M141 129c5 12 22 12 28 0"/>
+    </g>
+    <circle cx="112" cy="132" r="10" fill="#F4A9CB"/>
+    <circle cx="196" cy="132" r="10" fill="#F4A9CB"/>
+  </g>
+</svg>
