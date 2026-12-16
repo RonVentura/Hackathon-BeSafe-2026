@@ -22,6 +22,9 @@ function startChatGPTAdapter(controller, initialToken) {
     const REPLY_SELECTOR =
         '[data-chatgpt-assistant-response]';
 
+    const MEDIA_SELECTOR =
+        "img, picture, video, audio, canvas, iframe, object, embed";
+
     const ID_ATTRIBUTE = "data-besafe-response-id";
     const APPROVED_ATTRIBUTE = "data-besafe-approved";
 
@@ -189,20 +192,53 @@ function startChatGPTAdapter(controller, initialToken) {
             .filter(element => element.matches(REPLY_SELECTOR));
     }
 
-    function getReplyText(reply) {
+    function getTextBlocks(reply) {
         const elements = [
             ...reply.querySelectorAll(ASSISTANT_SELECTOR)
         ];
 
-        return elements
-            .filter(element =>
-                !elements.some(other =>
-                    other !== element && other.contains(element)
-                )
+        return elements.filter(element =>
+            !elements.some(other =>
+                other !== element && other.contains(element)
             )
+        );
+    }
+
+    function getReplyText(reply) {
+        return getTextBlocks(reply)
             .map(element => element.textContent.trim())
             .filter(Boolean)
             .join("\n");
+    }
+
+    // Approval reveals the whole reply container, but the filter only
+    // sees the text blocks. Detects any other text, and media, which the
+    // filter cannot check. The role heading is ChatGPT's own label.
+    function hasUncheckedContent(reply) {
+        if (reply.querySelector(MEDIA_SELECTOR)) return true;
+
+        const blocks = getTextBlocks(reply);
+        const headings = [
+            ...reply.querySelectorAll("[data-conversation-role]")
+        ].filter(heading =>
+            heading.tagName === "H4" &&
+            !blocks.some(block => block.contains(heading))
+        );
+
+        const size = element =>
+            element.textContent.replace(/[\s\u200B]+/g, "").length;
+
+        return size(reply) !== [...blocks, ...headings].reduce(
+            (total, element) => total + size(element), 0
+        );
+    }
+
+    // The complete text approval would reveal, or null if the reply is
+    // empty or contains anything the filter would not see.
+    function getFinalText(reply) {
+        return hasUncheckedContent(reply)
+            ? null
+            : getReplyText(reply) || null;
     }
 
     function snapshotReplies(root = getConversationRoot()) {
@@ -303,7 +339,7 @@ function startChatGPTAdapter(controller, initialToken) {
 
         if (questionIndex < 0) return null;
 
-        const response = getReplyText(work.reply);
+        const response = getFinalText(work.reply);
 
         if (!response) return null;
 
@@ -344,7 +380,10 @@ function startChatGPTAdapter(controller, initialToken) {
         return {
             element,
             readText() {
+                // The URL can change up to one tick before the token does.
                 if (token !== currentToken ||
+                    (location.pathname !== path &&
+                        !continuesConversation(location.pathname)) ||
                     !element.isConnected ||
                     element.getAttribute(ID_ATTRIBUTE) !== id ||
                     !work.root?.contains(element) ||
@@ -352,7 +391,7 @@ function startChatGPTAdapter(controller, initialToken) {
                     return null;
                 }
 
-                return getReplyText(element) || null;
+                return getFinalText(element);
             }
         };
     }
@@ -449,23 +488,28 @@ function startChatGPTAdapter(controller, initialToken) {
         const approved =
             reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
         const id = reply.getAttribute(ID_ATTRIBUTE);
-        const text = getReplyText(reply);
+        const text = getFinalText(reply);
         const record = approvedText.get(reply);
 
-        if (!record || record.id !== id || record.text === text) {
+        const unchecked = approved && text === null;
+
+        if (!unchecked &&
+            (!record || record.id !== id || record.text === text)) {
             if (approved) approvedText.set(reply, { id, text });
             else approvedText.delete(reply);
             return;
         }
 
-        // The text changed. The shared approval guard may already have
+        // The content changed. The shared approval guard may already have
         // revoked approval, so do not rely on the marker here.
         reply.removeAttribute(APPROVED_ATTRIBUTE);
         approvedText.delete(reply);
 
-        // Review the newly shown text, unless another reply is in progress.
+        // Review the new content, unless another reply is in progress.
+        // A null baseline lets the same text be reviewed again if the
+        // unchecked content goes away; otherwise the review times out.
         if (!active && getConversationRoot()?.contains(reply)) {
-            startResponse(reply, record.text);
+            startResponse(reply, text === null ? null : record.text);
         }
     }
 
@@ -541,36 +585,38 @@ function startChatGPTAdapter(controller, initialToken) {
             : null;
     }
 
+    // A temporary route becoming a saved route continues the same
+    // conversation only if the same root element is still displayed.
+    // Compares the new URL with the last handled one, without side effects.
+    function continuesConversation(nextPath) {
+        if (!lastRoot?.isConnected ||
+            lastRootPath !== path ||
+            !isTemporary(path) ||
+            !nextPath.startsWith("/c/") ||
+            getConversationRoot() !== lastRoot) {
+            return false;
+        }
+
+        const nativeId = getNativeId(lastRoot);
+
+        return nativeId === lastRootNativeId ||
+            nativeId === getRouteId(nextPath);
+    }
+
     function handleNavigation() {
-        const previousPath = path;
         const nextPath = location.pathname;
 
-        if (nextPath === previousPath) return;
+        if (nextPath === path) return;
+
+        const continues = continuesConversation(nextPath);
 
         path = nextPath;
 
-        // A temporary route becoming a saved route continues the same
-        // conversation only if the same root element is still displayed.
-        const previousRoot =
-            lastRoot?.isConnected && lastRootPath === previousPath
-                ? lastRoot
-                : null;
+        if (continues) {
+            lastRootPath = nextPath;
+            lastRootNativeId = getNativeId(lastRoot);
 
-        if (previousRoot &&
-            isTemporary(previousPath) &&
-            nextPath.startsWith("/c/") &&
-            getConversationRoot() === previousRoot) {
-
-            const nativeId = getNativeId(previousRoot);
-
-            if (nativeId === lastRootNativeId ||
-                nativeId === getRouteId(nextPath)) {
-
-                lastRootPath = nextPath;
-                lastRootNativeId = nativeId;
-
-                return;
-            }
+            return;
         }
 
         if (lastRoot?.isConnected) {
