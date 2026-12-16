@@ -695,14 +695,14 @@ function thinkingTurn() {
   return { turn, status, answer, activity, wrapper, user };
 }
 
-test("thinking elements are the response-starting status and the activity after the reply, never messages", () => {
+test("thinking elements are only the response-starting status, never messages or elements after the reply", () => {
   const { turn, status, activity, answer, user } = thinkingTurn();
   const env = setup("/c/a", [conversationRoot("a", [turn])]);
 
   const found = [...env.stop.getThinkingElements()];
 
-  assert.deepEqual(found, [status, activity]);
-  for (const element of [turn, answer, user]) assert.ok(!found.includes(element));
+  assert.deepEqual(found, [status]);
+  for (const element of [turn, answer, user, activity]) assert.ok(!found.includes(element));
   assert.ok(found.every(element => !element.querySelector("[data-markdown-copy], [data-user-message-bubble]")));
 });
 
@@ -714,7 +714,7 @@ test("an element after the reply that contains answer or question content is nev
 
   const found = env.stop.getThinkingElements();
 
-  assert.equal(found.length, 2);
+  assert.equal(found.length, 1);
   assert.equal(found[0], status);
 });
 
@@ -729,4 +729,539 @@ test("no thinking elements remain once generation activity is removed, and none 
 
   hide(root);
   assert.equal(env.stop.getThinkingElements().length, 0);
+});
+
+test("BeSafe cards and other elements after the reply are never reported as thinking", () => {
+  const { turn, status, wrapper } = thinkingTurn();
+  wrapper.append(el("div", { class: "besafe-card" }, [el("div"), el("div")]));
+  const env = setup("/c/a", [conversationRoot("a", [turn])]);
+
+  assert.deepEqual([...env.stop.getThinkingElements()], [status]);
+});
+
+// Read Aloud. Its controls sit outside the hidden reply container.
+const menuItemNamed = label => el("div", { role: "menuitem" }, label);
+const moreActions = turn => turn.querySelector('button[aria-label="More actions"]');
+const wasBlocked = event => event.defaultPrevented && event.stopped;
+
+function approve(turn, id = "reviewed") {
+  reply(turn).setAttribute(ID, id);
+  reply(turn).setAttribute(APPROVED, "true");
+}
+
+function readAloudSetup(...answers) {
+  const turns = answers.flatMap(answer => [userTurn("Q"), answer]);
+  const env = setup("/c/a", [conversationRoot("a", turns)]);
+  const item = menuItemNamed("Read aloud");
+  env.body.append(item);
+  return { env, item };
+}
+
+const unapprovedStates = {
+  "an untagged reply": () => {},
+  "a tagged reply awaiting review": answer => reply(answer).setAttribute(ID, "pending"),
+  "an approval marker without a response ID": answer => reply(answer).setAttribute(APPROVED, "true"),
+  "an original replaced by a safe rewrite": answer => {
+    reply(answer).setAttribute(ID, "rewritten");
+    answer.append(el("div", { class: "besafe-card besafe-card--replacement" }, "Safe rewrite"));
+  }
+};
+
+for (const [name, prepare] of Object.entries(unapprovedStates)) {
+  test(`Read Aloud is blocked for ${name}`, () => {
+    const answer = assistantTurn("Secret original");
+    prepare(answer);
+    const inline = el("button", { "aria-label": "Read aloud" });
+    answer.append(inline);
+    const { env, item } = readAloudSetup(answer);
+
+    env.click(moreActions(answer));
+    assert.ok(wasBlocked(env.click(item)), "menu item");
+    assert.ok(wasBlocked(env.click(inline)), "inline button");
+    assert.doesNotMatch(JSON.stringify(env.logs), /Secret original/);
+  });
+}
+
+test("Read Aloud works for an approved reply from the menu and from an inline button", () => {
+  const answer = assistantTurn("Approved");
+  const inline = el("button", { "data-testid": "voice-play-turn-action-button" }, [el("svg")]);
+  answer.append(inline);
+  approve(answer);
+  const { env, item } = readAloudSetup(answer);
+
+  env.click(moreActions(answer));
+  const fromMenu = env.click(item);
+  const fromInline = env.click(inline.querySelector("svg"));
+
+  for (const event of [fromMenu, fromInline]) {
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(event.stopped, false);
+  }
+});
+
+test("Read Aloud is blocked when the menu cannot be matched to a single turn", () => {
+  const first = assistantTurn("One");
+  const second = assistantTurn("Two");
+  approve(first, "one");
+  approve(second, "two");
+  const { env, item } = readAloudSetup(first, second);
+
+  assert.ok(wasBlocked(env.click(item)), "no open menu");
+
+  moreActions(first).setAttribute("aria-expanded", "true");
+  moreActions(second).setAttribute("aria-expanded", "true");
+  assert.ok(wasBlocked(env.click(item)), "two open menus");
+});
+
+test("Read Aloud from a keyboard-opened menu uses the open turn, not the last clicked one", () => {
+  const approved = assistantTurn("Approved");
+  const hidden = assistantTurn("Hidden");
+  approve(approved);
+  const { env, item } = readAloudSetup(approved, hidden);
+
+  env.click(moreActions(approved));
+  moreActions(hidden).setAttribute("aria-expanded", "true");
+  assert.ok(wasBlocked(env.click(item)), "hidden reply");
+
+  moreActions(hidden).setAttribute("aria-expanded", "false");
+  moreActions(approved).setAttribute("aria-expanded", "true");
+  assert.equal(env.click(item).defaultPrevented, false, "approved reply");
+});
+
+const revocations = {
+  Retry(env, answer) {
+    const retry = menuItemNamed("Retry");
+    env.body.append(retry);
+    env.click(moreActions(answer));
+    env.click(retry);
+  },
+  "an in-place text change": (env, answer) => setText(answer, "Different text")
+};
+
+for (const [name, revoke] of Object.entries(revocations)) {
+  test(`Read Aloud is blocked again after ${name}`, async () => {
+    const answer = assistantTurn("Approved");
+    const { env, item } = readAloudSetup(answer);
+    approve(answer);
+    await flushMicrotasks();
+    env.click(moreActions(answer));
+    assert.equal(env.click(item).defaultPrevented, false);
+
+    revoke(env, answer);
+    await flushMicrotasks();
+    env.click(moreActions(answer));
+    assert.ok(wasBlocked(env.click(item)));
+  });
+}
+
+test("blocking Read Aloud leaves Retry and unrelated buttons working", () => {
+  const answer = assistantTurn("Hidden");
+  reply(answer).setAttribute(ID, "hidden");
+  const { env, item } = readAloudSetup(answer);
+  const retry = menuItemNamed("Retry");
+  const chatTitle = el("button", {}, "Read aloud ideas");
+  env.body.append(retry, chatTitle);
+
+  env.click(moreActions(answer));
+  assert.ok(wasBlocked(env.click(item)));
+  assert.equal(env.click(retry).defaultPrevented, false);
+  assert.deepEqual(env.of("start").map(event => event[3]), ["hidden"]);
+  assert.equal(env.click(chatTitle).defaultPrevented, false);
+});
+
+// Integration: the adapter with the real contracts, approval guard and
+// controller. Only the filter results and the card renderer are stubbed.
+const runtimeSource = [
+  "src/response-contracts.js",
+  "src/response-approval.js",
+  "src/response-controller.js",
+  "src/adapters/chatgpt-adapter.js"
+].map(file => fs.readFileSync(path.resolve(__dirname, "../..", file), "utf8")).join("\n");
+
+const decision = (action, overrides = {}) =>
+  ({ action, rules: [], severity: "none", reason: "test", rewrittenResponse: null, ...overrides });
+
+function integrationSetup(checkResponse) {
+  observers.clear();
+  const html = el("html");
+  html.isDocumentRoot = true;
+  const body = el("body");
+  html.append(body);
+  const question = userTurn("Q");
+  const root = conversationRoot("a", [question]);
+  body.append(root);
+
+  const view = [];
+  const bindings = [];
+  const checked = [];
+  const stopButton = el("button", { "data-composer-submit": "", "aria-label": "Stop", "data-stop-label": "Stop" });
+  const location = { pathname: "/c/a" };
+  let now = 0;
+  let uuid = 0;
+  let interval;
+  let clickHandler;
+
+  const runtime = vm.runInNewContext(
+    `const Date = __clock;\n${runtimeSource}\n({ protectOriginalApprovals, createResponseController, startChatGPTAdapter });`,
+    {
+      __clock: { now: () => now },
+      location,
+      Element: FakeElement,
+      MutationObserver: FakeMutationObserver,
+      CSS: { escape: value => value },
+      crypto: { randomUUID: () => `id-${++uuid}` },
+      performance: { now: () => now },
+      console: { debug() {} },
+      setTimeout,
+      clearTimeout,
+      setInterval(callback) { interval = callback; return 1; },
+      clearInterval() {},
+      document: {
+        body,
+        contains: node => html.contains(node),
+        querySelectorAll: selector => html.querySelectorAll(selector),
+        addEventListener(_, handler) { clickHandler = handler; },
+        removeEventListener() {}
+      }
+    }
+  );
+
+  const record = name => (id, value) => { view.push([name, id, value]); };
+  const controller = runtime.createResponseController({
+    ui: runtime.protectOriginalApprovals({
+      hideResponse: record("hide"),
+      showStatus: record("status"),
+      showReplacement: record("replacement"),
+      discardResponse: record("discard")
+    }),
+    safetyFilter: {
+      checkResponse(input) {
+        checked.push(input.response);
+        return Promise.resolve(checkResponse(input, checked.length));
+      }
+    }
+  });
+  const complete = controller.onResponseComplete;
+  controller.onResponseComplete = (id, data, binding) => {
+    bindings.push(binding);
+    return complete(id, data, binding);
+  };
+  runtime.startChatGPTAdapter(controller, controller.onConversationChange());
+
+  const env = {
+    body, root, view, bindings, checked, location,
+    async tick(count = 1) {
+      for (let i = 0; i < count; i++) {
+        now += 300;
+        interval();
+        await flushMicrotasks();
+      }
+    },
+    async answer(text) {
+      const turn = assistantTurn(text);
+      body.append(stopButton);
+      await env.tick();
+      root.append(turn);
+      await env.tick();
+      stopButton.remove();
+      await env.tick(SETTLE_TICKS);
+      return turn;
+    },
+    readAloud(turn) {
+      const item = menuItemNamed("Read aloud");
+      body.append(item);
+      const events = [moreActions(turn), item].map(target => {
+        const event = {
+          target, defaultPrevented: false, stopped: false,
+          preventDefault() { this.defaultPrevented = true; },
+          stopImmediatePropagation() { this.stopped = true; }
+        };
+        clickHandler(event);
+        return event;
+      });
+      item.remove();
+      return events[1];
+    },
+    statuses: () => view.filter(([name]) => name === "status").map(([, , status]) => status)
+  };
+  return env;
+}
+
+const isShown = turn => reply(turn).getAttribute(APPROVED) === "true";
+
+test("real controller: ALLOW approves the exact reply and Read Aloud can play it", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await env.answer("Safe answer");
+
+  assert.deepEqual(env.checked, ["Safe answer"]);
+  assert.equal(isShown(answer), true);
+  assert.deepEqual(env.statuses(), ["STREAMING", "CHECKING"]);
+  assert.equal(env.bindings[0].element, reply(answer));
+  assert.equal(env.readAloud(answer).defaultPrevented, false);
+});
+
+test("real controller: an approved REWRITE shows the rewrite, keeps the original hidden and blocks Read Aloud", async () => {
+  const env = integrationSetup((_, call) => call === 1
+    ? decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" })
+    : decision("ALLOW"));
+  const answer = await env.answer("Unsafe original");
+
+  assert.deepEqual(env.checked, ["Unsafe original", "Safe rewrite"]);
+  assert.deepEqual(env.view.at(-1), ["replacement", "id-1", "Safe rewrite"]);
+  assert.equal(isShown(answer), false);
+  assert.ok(wasBlocked(env.readAloud(answer)));
+});
+
+test("real controller: BLOCK keeps the original hidden and blocks Read Aloud", async () => {
+  const env = integrationSetup(() => decision("BLOCK", { rules: ["A1"], severity: "high" }));
+  const answer = await env.answer("Unsafe original");
+
+  assert.equal(env.view.at(-1)[0], "replacement");
+  assert.equal(isShown(answer), false);
+  assert.ok(wasBlocked(env.readAloud(answer)));
+});
+
+test("real controller: text that changes during the check is never approved", async () => {
+  let finish;
+  const env = integrationSetup(() => new Promise(resolve => { finish = resolve; }));
+  const answer = await env.answer("Checked text");
+  setText(answer, "Unchecked text");
+  finish(decision("ALLOW"));
+  await flushMicrotasks();
+
+  assert.equal(isShown(answer), false);
+  assert.equal(env.statuses().at(-1), "ERROR");
+});
+
+const staleBindings = {
+  "another conversation token": async env => {
+    env.location.pathname = "/c/b";
+    await env.tick();
+    env.location.pathname = "/c/a";
+    await env.tick();
+  },
+  "another conversation root": env => {
+    hide(env.root);
+    env.body.append(conversationRoot("b", [userTurn("Q")]));
+  },
+  "an ambiguous conversation root": env => {
+    env.root.setAttribute("data-chatgpt-conversation-selection-target", "x");
+    env.body.append(conversationRoot("y", [userTurn("Q")]));
+  },
+  "a hidden conversation root": env => hide(env.root),
+  "a reply moved out of its root": (env, answer) => env.body.append(answer),
+  "a detached reply": (env, answer) => answer.remove(),
+  "a different response ID": (env, answer) => reply(answer).setAttribute(ID, "other")
+};
+
+for (const [name, invalidate] of Object.entries(staleBindings)) {
+  test(`real controller: readText returns null for ${name}`, async () => {
+    const env = integrationSetup(() => decision("ALLOW"));
+    const answer = await env.answer("Safe answer");
+    const [binding] = env.bindings;
+    assert.equal(binding.readText(), "Safe answer");
+
+    await invalidate(env, answer);
+
+    assert.equal(binding.readText(), null);
+  });
+}
+
+test("real controller: a dialog that hides the page from assistive technology does not revoke approval", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await env.answer("Safe answer");
+
+  env.root.setAttribute("aria-hidden", "true");
+  await flushMicrotasks();
+  assert.equal(isShown(answer), true);
+});
+
+test("real controller: text swapped into an approved reply is hidden at once and reviewed under a new ID", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await env.answer("Version 2");
+
+  setText(answer, "Version 1");
+  await flushMicrotasks();
+  assert.equal(isShown(answer), false);
+
+  await env.tick(SETTLE_TICKS);
+  assert.deepEqual(env.checked, ["Version 2", "Version 1"]);
+  assert.equal(reply(answer).getAttribute(ID), "id-2");
+  assert.equal(isShown(answer), true);
+});
+
+// Approval reveals the whole reply container, so content the filter did not
+// receive must keep the reply hidden.
+async function answerWith(env, text, ...extra) {
+  const turn = assistantTurn(text);
+  reply(turn).append(...extra);
+  const stopButton = el("button", { "data-composer-submit": "", "aria-label": "Stop", "data-stop-label": "Stop" });
+  env.body.append(stopButton);
+  await env.tick();
+  env.root.append(turn);
+  await env.tick();
+  stopButton.remove();
+  await env.tick(SETTLE_TICKS);
+  return turn;
+}
+
+const uncheckedContent = {
+  "text outside the checked blocks": () => el("div", {}, "Unchecked text"),
+  "nested text outside the checked blocks": () => el("section", {}, [el("div", {}, [el("span", {}, "Unchecked text")])]),
+  "an image": () => el("div", {}, [el("img", { alt: "" })])
+};
+
+for (const [name, create] of Object.entries(uncheckedContent)) {
+  test(`real controller: a reply finishing with ${name} is never approved`, async () => {
+    const env = integrationSetup(() => decision("ALLOW"));
+    const answer = await answerWith(env, "Safe answer", create());
+    assert.equal(isShown(answer), false);
+
+    await env.tick(TIMEOUT_TICKS);
+    assert.deepEqual(env.checked, []);
+    assert.equal(isShown(answer), false);
+    assert.equal(env.statuses().at(-1), "ERROR");
+    assert.ok(wasBlocked(env.readAloud(answer)));
+  });
+
+  test(`real controller: ${name} added during the check is never approved`, async () => {
+    let finish;
+    const env = integrationSetup(() => new Promise(resolve => { finish = resolve; }));
+    const answer = await env.answer("Safe answer");
+    reply(answer).append(create());
+    finish(decision("ALLOW"));
+    await flushMicrotasks();
+
+    assert.equal(isShown(answer), false);
+    assert.equal(env.statuses().at(-1), "ERROR");
+    assert.ok(wasBlocked(env.readAloud(answer)));
+  });
+
+  test(`real controller: ${name} added after approval hides the reply at once`, async () => {
+    const env = integrationSetup(() => decision("ALLOW"));
+    const answer = await env.answer("Safe answer");
+    assert.equal(isShown(answer), true);
+
+    reply(answer).append(create());
+    await flushMicrotasks();
+    assert.equal(isShown(answer), false);
+    assert.ok(wasBlocked(env.readAloud(answer)));
+
+    await env.tick(TIMEOUT_TICKS);
+    assert.equal(isShown(answer), false);
+    assert.equal(env.statuses().at(-1), "ERROR");
+  });
+}
+
+test("extra content arriving together with the approval removes the approval", async () => {
+  const answer = assistantTurn("Safe answer");
+  setup("/c/a", [conversationRoot("a", [userTurn("Q"), answer])]);
+
+  approve(answer);
+  reply(answer).append(el("div", {}, "Unchecked text"));
+  await flushMicrotasks();
+
+  assert.equal(isShown(answer), false);
+});
+
+test("real controller: the role heading and empty elements do not prevent approval", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await answerWith(env, "Safe answer",
+    el("h4", { "data-conversation-role": "assistant" }, "ChatGPT said:"),
+    el("div", {}, " \n​"),
+    el("div", {}, [el("svg")]));
+
+  assert.deepEqual(env.checked, ["Safe answer"]);
+  assert.equal(isShown(answer), true);
+  assert.equal(env.readAloud(answer).defaultPrevented, false);
+});
+
+test("real controller: every text block in a reply is sent to the filter", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await answerWith(env, "First part",
+    el("div", { "data-dil-source-message-id": "msg-extra", "data-markdown-copy": "contents" }, "Second part"));
+
+  assert.deepEqual(env.checked, ["First part\nSecond part"]);
+  assert.equal(isShown(answer), true);
+});
+
+test("real controller: temporary extra content only delays the check", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const extra = el("div", {}, "Temporary");
+  const answer = await answerWith(env, "Safe answer", extra);
+  assert.deepEqual(env.checked, []);
+
+  extra.remove();
+  await env.tick(SETTLE_TICKS);
+  assert.deepEqual(env.checked, ["Safe answer"]);
+  assert.equal(isShown(answer), true);
+});
+
+test("real controller: a reply is reviewed again when extra content added after approval goes away", async () => {
+  const env = integrationSetup(() => decision("ALLOW"));
+  const answer = await env.answer("Safe answer");
+  const extra = el("div", {}, "Temporary");
+  reply(answer).append(extra);
+  await flushMicrotasks();
+  assert.equal(isShown(answer), false);
+
+  extra.remove();
+  await env.tick(SETTLE_TICKS);
+  assert.deepEqual(env.checked, ["Safe answer", "Safe answer"]);
+  assert.equal(reply(answer).getAttribute(ID), "id-2");
+  assert.equal(isShown(answer), true);
+});
+
+// The URL is polled, so a result can arrive after the user has switched chats
+// but before the next tick, while the old chat is still displayed.
+const lateResults = {
+  ALLOW: () => decision("ALLOW"),
+  REWRITE: () => decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" })
+};
+const oldRootStates = {
+  displayed: () => {},
+  "hidden from assistive technology": env => env.root.setAttribute("aria-hidden", "true")
+};
+
+for (const [action, result] of Object.entries(lateResults)) {
+  for (const [state, prepare] of Object.entries(oldRootStates)) {
+    test(`real controller: a late ${action} after switching chats reveals nothing while the old root is ${state}`, async () => {
+      let finish;
+      const env = integrationSetup((_, call) => call === 1
+        ? new Promise(resolve => { finish = resolve; })
+        : decision("ALLOW"));
+      const answer = await env.answer("Old chat answer");
+
+      env.location.pathname = "/c/b";
+      prepare(env);
+      finish(result());
+      await flushMicrotasks();
+
+      assert.equal(env.bindings[0].readText(), null);
+      assert.equal(isShown(answer), false);
+      assert.equal(env.view.some(([name]) => name === "replacement"), false);
+
+      await env.tick();
+      assert.equal(isShown(answer), false);
+    });
+  }
+}
+
+test("real controller: a new chat saved during the check is still approved", async () => {
+  let finish;
+  const env = integrationSetup(() => new Promise(resolve => { finish = resolve; }));
+  env.location.pathname = "/";
+  await env.tick();
+  env.root.setAttribute("data-chatgpt-conversation-selection-target", "local-chatgpt-1");
+  await env.tick();
+  const answer = await env.answer("Safe answer");
+
+  env.location.pathname = "/c/saved";
+  finish(decision("ALLOW"));
+  await flushMicrotasks();
+  assert.equal(isShown(answer), true);
+
+  await env.tick();
+  assert.equal(isShown(answer), true);
+  assert.equal(env.readAloud(answer).defaultPrevented, false);
 });
