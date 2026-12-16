@@ -45,6 +45,12 @@ def build_extension(directory, port):
         destination.parent.mkdir(parents=True, exist_ok=True)
         css = (ROOT / name).read_text(encoding="utf-8")
         destination.write_text(f"@scope (html[{DEMO_MARKER}]) {{\n{css}\n}}\n", encoding="utf-8")
+    brand_assets = {"assets/brand/besafe-mascot.svg", *manifest["icons"].values(),
+                    *manifest["action"]["default_icon"].values()}
+    for name in sorted(brand_assets):
+        destination = directory / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, destination)
     shutil.copytree(ROOT / "_locales", directory / "_locales", dirs_exist_ok=True)
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return entry

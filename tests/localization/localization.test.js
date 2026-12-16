@@ -13,8 +13,10 @@ const source = fs.readFileSync(filename, "utf8");
 const createBeSafeLocalization = vm.runInNewContext(`${source}\ncreateBeSafeLocalization;`, {}, { filename });
 const localization = createBeSafeLocalization(catalogI18n());
 
-test("the manifest keeps the branding and packages both catalogs before controller startup", () => {
-  assert.equal(manifest.name, "Kids Filter");
+test("the manifest uses the approved branding and loads both catalogs before controller startup", () => {
+  assert.equal(manifest.name, "__MSG_extension_name__");
+  assert.equal(manifest.description, "__MSG_brand_tagline__");
+  assert.equal(manifest.action.default_title, manifest.name);
   assert.equal(manifest.default_locale, "en");
   const explicitKeys = Object.keys(catalogs.en).filter(key => key.startsWith("safety_"));
   assert.deepEqual(explicitKeys.sort(), [
@@ -23,6 +25,8 @@ test("the manifest keeps the branding and packages both catalogs before controll
   assert.deepEqual(Object.keys(catalogs.he).sort(),
     Object.keys(catalogs.en).filter(key => !explicitKeys.includes(key)).sort());
   for (const catalog of Object.values(catalogs)) {
+    assert.equal(catalog.extension_name.message, "BeSafe");
+    assert.equal(catalog.brand_tagline.message, "Curiosity without fear.");
     for (const [key, entry] of Object.entries(catalog)) {
       assert.match(key, /^[a-z0-9_]+$/);
       assert.ok(typeof entry.message === "string" && entry.message.trim(), key);

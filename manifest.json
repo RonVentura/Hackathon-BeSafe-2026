@@ -1,12 +1,26 @@
 {
   "manifest_version": 3,
-  "name": "Kids Filter",
+  "name": "__MSG_extension_name__",
   "version": "0.1.0",
   "default_locale": "en",
+  "description": "__MSG_brand_tagline__",
+  "icons": {
+    "16": "assets/brand/icons/besafe-16.png",
+    "32": "assets/brand/icons/besafe-32.png",
+    "48": "assets/brand/icons/besafe-48.png",
+    "128": "assets/brand/icons/besafe-128.png"
+  },
+  "action": {
+    "default_title": "__MSG_extension_name__",
+    "default_icon": {
+      "16": "assets/brand/icons/besafe-16.png",
+      "32": "assets/brand/icons/besafe-32.png"
+    }
+  },
   "content_scripts": [
     {
       "matches": ["https://chatgpt.com/*"],
-      "css": ["src/ui/response-protection.css", "src/ui/safety-banner.css"],
+      "css": ["src/ui/response-protection.css", "src/ui/brand-tokens.css", "src/ui/safety-banner.css"],
       "js": [
         "src/response-contracts.js",
         "src/localization.js",
@@ -21,7 +35,7 @@
     },
     {
       "matches": ["https://gemini.google.com/*"],
-      "css": ["src/ui/response-protection.css", "src/ui/safety-banner.css"],
+      "css": ["src/ui/response-protection.css", "src/ui/brand-tokens.css", "src/ui/safety-banner.css"],
       "js": [
         "src/response-contracts.js",
         "src/localization.js",

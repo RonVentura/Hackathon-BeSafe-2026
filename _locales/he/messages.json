@@ -1,4 +1,6 @@
 {
+  "extension_name": { "message": "BeSafe" },
+  "brand_tagline": { "message": "Curiosity without fear." },
   "banner_label": { "message": "🛡️ BeSafe פעיל" },
   "banner_color_hint": { "message": "שינוי צבע הבאנר" },
   "status_streaming_title": { "message": "🛡️ BeSafe ממתין לסיום התשובה…" },

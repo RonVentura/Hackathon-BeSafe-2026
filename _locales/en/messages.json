@@ -1,4 +1,6 @@
 {
+  "extension_name": { "message": "BeSafe" },
+  "brand_tagline": { "message": "Curiosity without fear." },
   "banner_label": { "message": "🛡️ BeSafe is on" },
   "banner_color_hint": { "message": "Change banner color" },
   "status_streaming_title": { "message": "🛡️ BeSafe is waiting for the reply to finish…" },

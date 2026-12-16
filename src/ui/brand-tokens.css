@@ -1,0 +1,11 @@
+/* Components opt in by setting data-besafe-brand on their own root. */
+:where([data-besafe-brand]) {
+  --besafe-brand-primary: #E05297;
+  --besafe-brand-hover: #C83D80;
+  --besafe-brand-mascot-accent: #F4A9CB;
+  --besafe-brand-surface: #FFF1F5;
+  --besafe-brand-ink: #222222;
+  --besafe-brand-white: #FFFFFF;
+  --besafe-brand-active: #16A34A;
+  --besafe-brand-font: "Segoe UI", system-ui, sans-serif;
+}
