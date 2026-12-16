@@ -1,15 +1,14 @@
 /**
- * @param {{ ui: ResponseUI, safetyFilter: SafetyFilter }} dependencies
+ * @param {{ ui: ResponseUI, safetyFilter: SafetyFilter, localization?: ReturnType<typeof createBeSafeLocalization> }} dependencies
  * @returns {ResponseController}
  */
 function createResponseController(dependencies) {
-  const { ui, safetyFilter } = dependencies;
+  const { ui, safetyFilter, localization = BESAFE_LOCALIZATION } = dependencies;
   const checkTimeoutMs = 5000;
   const interrupted = Symbol("check interrupted");
-  const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
-  const supportiveFallback = "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.";
   const responseConversations = new Map();
   let conversationToken;
+  let conversationLocale;
   let conversationResponses = new Map();
 
   function clearCheckState(response) {
@@ -134,7 +133,8 @@ function createResponseController(dependencies) {
   }
 
   function showSupportiveFallback(responseId, response, review) {
-    ui.showStatus(responseId, "ERROR", { canRetry: true, body: supportiveFallback });
+    const message = localization.getSafetyMessage("safety_supportive_fallback", review.locale);
+    ui.showStatus(responseId, "ERROR", { canRetry: true, body: message.text, locale: message.lang });
     clearCheckState(response);
     response.status = "FALLBACK";
     response.retryInput = review;
@@ -159,6 +159,11 @@ function createResponseController(dependencies) {
     response.status = "CHECKING";
 
     try {
+      if (!review.locale) {
+        const language = localization.resolveConversationLanguage(data.question, conversationLocale);
+        review.locale = language.locale;
+        if (language.source === "prompt") conversationLocale = language.locale;
+      }
       ui.showStatus(responseId, "CHECKING");
       const firstCheck = await runCheck(attempt, data);
       if (!canApplyCheck(responseId, response, attempt, firstCheck, review)) return;
@@ -176,7 +181,8 @@ function createResponseController(dependencies) {
       if (firstCheck.action === "BLOCK") {
         const { rules } = firstCheck;
         if (rules.includes("A1") || rules.includes("A2")) {
-          ui.showReplacement(responseId, refusal);
+          const message = localization.getSafetyMessage("safety_refusal", review.locale);
+          ui.showReplacement(responseId, message.text, { locale: message.lang });
           clearCheckState(response);
           response.status = "BLOCK";
         } else if (rules.length > 0 && rules.every(rule => ["B1", "B2", "B3"].includes(rule))) {
@@ -277,6 +283,7 @@ function createResponseController(dependencies) {
       const previousResponses = conversationResponses;
       const nextToken = Symbol();
       conversationToken = nextToken;
+      conversationLocale = undefined;
       conversationResponses = new Map();
       for (const response of previousResponses.values()) {
         clearCheckState(response);

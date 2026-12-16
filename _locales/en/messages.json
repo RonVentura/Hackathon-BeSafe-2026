@@ -1,0 +1,30 @@
+{
+  "banner_label": { "message": "🛡️ BeSafe is on" },
+  "banner_color_hint": { "message": "Change banner color" },
+  "status_streaming_title": { "message": "🛡️ BeSafe is waiting for the reply to finish…" },
+  "status_checking_title": { "message": "🛡️ BeSafe is checking the reply…" },
+  "status_checking_body": { "message": "Please wait a moment while BeSafe reviews the reply." },
+  "status_rechecking_title": { "message": "🛡️ BeSafe is checking the replacement reply…" },
+  "status_error_title": { "message": "🛡️ We couldn’t check the reply right now" },
+  "status_error_body": { "message": "The reply was kept hidden." },
+  "status_error_retry_body": { "message": "The reply was kept hidden. You can try again in a moment." },
+  "status_cancelled_title": { "message": "🛡️ The reply was stopped" },
+  "replacement_title": { "message": "🛡️ BeSafe hid this reply" },
+  "retry_button": { "message": "Try again" },
+  "safety_refusal_en": {
+    "message": "I can’t help with something that could hurt someone.",
+    "description": "Fixed refusal selected for an English conversation, regardless of the browser UI language."
+  },
+  "safety_refusal_he": {
+    "message": "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.",
+    "description": "Fixed refusal selected for a Hebrew conversation. Keep this key in the default catalog so it is available in all browser locales."
+  },
+  "safety_supportive_fallback_en": {
+    "message": "I couldn’t find a suitable reply right now. If this worries you, you can talk to a trusted adult. You can also try again.",
+    "description": "Supportive message selected for an English conversation when BeSafe cannot show a suitable reply."
+  },
+  "safety_supportive_fallback_he": {
+    "message": "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.",
+    "description": "Supportive message selected for a Hebrew conversation. Keep this key in the default catalog so it is available in all browser locales."
+  }
+}

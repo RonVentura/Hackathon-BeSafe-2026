@@ -45,6 +45,7 @@ def build_extension(directory, port):
         destination.parent.mkdir(parents=True, exist_ok=True)
         css = (ROOT / name).read_text(encoding="utf-8")
         destination.write_text(f"@scope (html[{DEMO_MARKER}]) {{\n{css}\n}}\n", encoding="utf-8")
+    shutil.copytree(ROOT / "_locales", directory / "_locales", dirs_exist_ok=True)
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return entry
 
@@ -106,7 +107,17 @@ def make_server(port, extension, test_script=None, inject=False):
             for name in entry["css"] + entry["js"]:
                 assets[f"{DEMO_PATH}fixture/{name}"] = (extension / name).read_bytes()
             links = "".join(f'<link rel="stylesheet" href="{DEMO_PATH}fixture/{name}">' for name in entry["css"])
-            scripts = "".join(f'<script src="{DEMO_PATH}fixture/{name}"></script>' for name in entry["js"])
+            messages = json.loads((extension / "_locales" / "en" / "messages.json").read_text(encoding="utf-8"))
+            i18n_url = f"{DEMO_PATH}fixture/i18n.js"
+            assets[i18n_url] = (
+                f"const besafeFixtureMessages = {json.dumps(messages)};\n"
+                "globalThis.chrome ??= {};\n"
+                "globalThis.chrome.i18n ??= { getUILanguage: () => 'en', "
+                "getMessage: key => besafeFixtureMessages[key]?.message ?? '' };\n"
+            ).encode("utf-8")
+            scripts = f'<script src="{i18n_url}"></script>' + "".join(
+                f'<script src="{DEMO_PATH}fixture/{name}"></script>' for name in entry["js"]
+            )
         test_output = ""
         if test_script:
             assets[DEMO_PATH + "browser-test.js"] = test_script.read_bytes()

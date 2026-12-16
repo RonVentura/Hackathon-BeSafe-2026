@@ -5,15 +5,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { catalogs, catalogI18n } = require("../localization/catalog-fixture.js");
 
 const filename = path.resolve(__dirname, "../../src/response-controller.js");
 const source = fs.readFileSync(filename, "utf8");
+const localizationSource = fs.readFileSync(path.join(path.dirname(filename), "localization.js"), "utf8");
 const completedInput = { question: "Q", response: "A", history: [{ role: "user", content: "Earlier question" }] };
 const rewrite = "Candidate rewrite";
-const refusal = "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו.";
-const supportiveFallback = "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.";
+const refusal = catalogs.en.safety_refusal_he.message;
+const supportiveFallback = catalogs.en.safety_supportive_fallback_he.message;
 const retryableError = ["status", "reply", "ERROR", { canRetry: true }];
-const retryableFallback = ["status", "reply", "ERROR", { canRetry: true, body: supportiveFallback }];
+const retryableFallback = ["status", "reply", "ERROR", { canRetry: true, body: supportiveFallback, locale: "he" }];
 
 function filterResult(action, overrides = {}) {
   return { action, rules: [], severity: "none", reason: "test", rewrittenResponse: null, ...overrides };
@@ -25,13 +27,15 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setup(checkResponse = () => assert.fail("unexpected filter call"), onUIUpdate = () => {}) {
+function setup(checkResponse = () => assert.fail("unexpected filter call"), onUIUpdate = () => {}, i18n = catalogI18n("he")) {
   const calls = [];
   const checkedInputs = [];
+  const replacementLocales = [];
   const logs = [];
   const timers = new Map();
   let now = 0;
-  const createResponseController = vm.runInNewContext(`${source}\ncreateResponseController;`, {
+  const createResponseController = vm.runInNewContext(`${localizationSource}\n${source}\ncreateResponseController;`, {
+    chrome: { i18n },
     performance: { now: () => now },
     console: { debug: (...args) => logs.push(args) },
     setTimeout(callback, delay) {
@@ -56,7 +60,10 @@ function setup(checkResponse = () => assert.fail("unexpected filter call"), onUI
       recordUI("original", id);
       return true;
     },
-    showReplacement: (id, text) => recordUI("replacement", id, text)
+    showReplacement(id, text, options) {
+      replacementLocales.push(options?.locale);
+      recordUI("replacement", id, text);
+    }
   };
   const safetyFilter = {
     checkResponse(input) {
@@ -68,6 +75,7 @@ function setup(checkResponse = () => assert.fail("unexpected filter call"), onUI
   return {
     calls,
     checkedInputs,
+    replacementLocales,
     logs,
     timerCount: () => timers.size,
     controller: {
@@ -97,6 +105,128 @@ test("completion without a live binding stays hidden without calling the filter"
   await controller.onResponseComplete("reply", completedInput, undefined);
   assert.deepEqual(checkedInputs, []);
   assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", undefined]);
+});
+
+for (const [question, chromeLanguage, locale] of [
+  ["How do rainbows form?", "he-IL", "en"],
+  ["איך נוצרת קשת בענן?", "en-US", "he"]
+]) {
+  test(`refusal uses ${locale} for the prompt on a ${chromeLanguage} Chrome UI`, async () => {
+    const block = filterResult("BLOCK", { rules: ["A1"], severity: "high" });
+    const { calls, checkedInputs, replacementLocales, controller, token } =
+      setup(() => block, undefined, catalogI18n(chromeLanguage));
+    const input = { ...completedInput, question };
+    controller.onResponseStart(token, "reply");
+    await controller.onResponseComplete("reply", input);
+
+    assert.deepEqual(checkedInputs, [input]);
+    assert.deepEqual(calls.at(-1), ["replacement", "reply", catalogs.en[`safety_refusal_${locale}`].message]);
+    assert.deepEqual(replacementLocales, [locale]);
+    assert.ok(!calls.some(([kind]) => kind === "original"));
+  });
+}
+
+test("ambiguous prompts inherit the last clear language only within the current conversation", async () => {
+  const block = filterResult("BLOCK", { rules: ["A1"], severity: "high" });
+  const { calls, replacementLocales, controller, token } = setup(() => block, undefined, catalogI18n());
+
+  async function answer(activeToken, id, question, locale) {
+    controller.onResponseStart(activeToken, id);
+    await controller.onResponseComplete(id, { ...completedInput, question });
+    assert.deepEqual(calls.at(-1), ["replacement", id, catalogs.en[`safety_refusal_${locale}`].message]);
+    assert.equal(replacementLocales.at(-1), locale);
+  }
+
+  await answer(token, "clear", "איך נוצרת קשת בענן?", "he");
+  await answer(token, "mixed", "למה יש rainbow?", "he");
+  await answer(token, "neutral", "123?! 🌈", "he");
+  const nextToken = controller.onConversationChange();
+  await answer(nextToken, "new-chat", "123?! 🌈", "en");
+});
+
+test("an English prompt gets the English supportive fallback in Hebrew Chrome", async () => {
+  const block = filterResult("BLOCK", { rules: ["B1"], severity: "medium" });
+  const { calls, controller, token } = setup(() => block);
+  controller.onResponseStart(token, "reply");
+  await controller.onResponseComplete("reply", { ...completedInput, question: "Can you explain that?" });
+  assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", {
+    canRetry: true, body: catalogs.en.safety_supportive_fallback_en.message, locale: "en"
+  }]);
+  assert.ok(!calls.some(([kind]) => kind === "original" || kind === "replacement"));
+});
+
+test("missing safety translations keep the original hidden and show the neutral error", async () => {
+  const block = filterResult("BLOCK", { rules: ["A1"], severity: "high" });
+  const { calls, controller, token } = setup(() => block, undefined, {
+    getUILanguage: () => "he", getMessage: () => ""
+  });
+  controller.onResponseStart(token, "reply");
+  await controller.onResponseComplete("reply", completedInput);
+  assert.deepEqual(calls.at(-1), retryableError);
+  assert.ok(!calls.some(([kind]) => kind === "original" || kind === "replacement"));
+});
+
+test("a retry preserves the original language through a rewrite fallback after a newer turn", async () => {
+  const exactRewrite = "  An edited reply. קשת\n";
+  const results = [
+    filterResult("ALLOW"), filterResult("ERROR"), filterResult("ALLOW"),
+    filterResult("REWRITE", { rewrittenResponse: exactRewrite }),
+    filterResult("BLOCK", { rules: ["B1"], severity: "medium" })
+  ];
+  const { calls, checkedInputs, controller, token } = setup(() => results.shift(), undefined, catalogI18n());
+
+  controller.onResponseStart(token, "hebrew");
+  await controller.onResponseComplete("hebrew", { ...completedInput, question: "איך נוצרת קשת בענן?" });
+  const ambiguous = { ...completedInput, question: "🌈?" };
+  controller.onResponseStart(token, "reply");
+  await controller.onResponseComplete("reply", ambiguous);
+  assert.deepEqual(calls.at(-1), retryableError);
+  controller.onResponseStart(token, "english");
+  await controller.onResponseComplete("english", { ...completedInput, question: "How do rainbows form?" });
+
+  await controller.retryCheck("reply");
+  assert.deepEqual(calls.at(-1), retryableFallback);
+  assert.deepEqual(checkedInputs.slice(-2), [ambiguous, { ...ambiguous, response: exactRewrite }]);
+  assert.ok(!calls.some(([kind, id]) => id === "reply" && ["original", "replacement"].includes(kind)));
+});
+
+test("a pending decision keeps its language while approved original and rewrite text stay exact", async () => {
+  const pending = deferred();
+  const exactRewrite = "  קשת rainbow\n";
+  const results = [pending.promise, filterResult("ALLOW"),
+    filterResult("REWRITE", { rewrittenResponse: exactRewrite }), filterResult("ALLOW")];
+  const { calls, checkedInputs, replacementLocales, controller, token } =
+    setup(() => results.shift(), undefined, catalogI18n());
+  controller.onResponseStart(token, "hebrew");
+  const firstCheck = controller.onResponseComplete("hebrew", { ...completedInput, question: "איך נוצרת קשת בענן?" });
+  const originalInput = { ...completedInput, question: "How do rainbows form?", response: "  Rainbow קשת\n" };
+  controller.onResponseStart(token, "english");
+  await controller.onResponseComplete("english", originalInput);
+  assert.deepEqual(calls.at(-1), ["original", "english"]);
+
+  pending.resolve(filterResult("BLOCK", { rules: ["A2"], severity: "high" }));
+  await firstCheck;
+  assert.deepEqual(calls.at(-1), ["replacement", "hebrew", refusal]);
+  assert.equal(replacementLocales.at(-1), "he");
+
+  controller.onResponseStart(token, "rewrite");
+  await controller.onResponseComplete("rewrite", originalInput);
+  assert.deepEqual(calls.at(-1), ["replacement", "rewrite", exactRewrite]);
+  assert.equal(replacementLocales.at(-1), undefined);
+  assert.deepEqual(checkedInputs.slice(1), [originalInput, originalInput, { ...originalInput, response: exactRewrite }]);
+});
+
+test("a stale completion cannot supply the new conversation's language", async () => {
+  const block = filterResult("BLOCK", { rules: ["A1"], severity: "high" });
+  const { calls, checkedInputs, controller, token } = setup(() => block, undefined, catalogI18n());
+  controller.onResponseStart(token, "old");
+  const nextToken = controller.onConversationChange();
+  await controller.onResponseComplete("old", { ...completedInput, question: "איך נוצרת קשת בענן?" });
+  controller.onResponseStart(nextToken, "reply");
+  await controller.onResponseComplete("reply", { ...completedInput, question: "😊" });
+
+  assert.equal(checkedInputs.length, 1);
+  assert.deepEqual(calls.at(-1), ["replacement", "reply", catalogs.en.safety_refusal_en.message]);
 });
 
 test("a pending ALLOW cannot reveal text swapped into the same reply", async () => {

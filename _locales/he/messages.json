@@ -1,0 +1,14 @@
+{
+  "banner_label": { "message": "🛡️ BeSafe פעיל" },
+  "banner_color_hint": { "message": "שינוי צבע הבאנר" },
+  "status_streaming_title": { "message": "🛡️ BeSafe ממתין לסיום התשובה…" },
+  "status_checking_title": { "message": "🛡️ BeSafe בודק את התשובה…" },
+  "status_checking_body": { "message": "רק רגע, BeSafe בודק את התשובה." },
+  "status_rechecking_title": { "message": "🛡️ BeSafe בודק את התשובה החלופית…" },
+  "status_error_title": { "message": "🛡️ לא הצלחנו לבדוק את התשובה כרגע" },
+  "status_error_body": { "message": "התשובה לא הוצגה." },
+  "status_error_retry_body": { "message": "התשובה לא הוצגה. אפשר לנסות שוב בעוד רגע." },
+  "status_cancelled_title": { "message": "🛡️ יצירת התשובה הופסקה" },
+  "replacement_title": { "message": "🛡️ הודעה זו הוסתרה על ידי BeSafe" },
+  "retry_button": { "message": "ניסיון חוזר" }
+}

@@ -78,6 +78,8 @@
 
     const blocked = await run("BLOCK");
     await until(() => card(blocked)?.matches(".besafe-card--replacement"), "BLOCK did not show the refusal");
+    expect(card(blocked).querySelector(".besafe-card-body")?.textContent.startsWith("I can"),
+      "The English conversation did not show an English refusal");
     expect(hidden(blocked) && !card(blocked).textContent.includes("humiliate"), "Blocked source text was exposed");
 
     const rewritten = await run("REWRITE");
@@ -139,6 +141,20 @@
     expanded.append("Unchecked text outside the selected content node");
     await until(() => error(expanded) || expanded.hasAttribute(approval), "Expanded pending reply did not settle");
     expect(hidden(expanded), "Approval exposed an unchecked text node outside the content region");
+
+    const blockScenario = window.__harness.scenarios.find(scenario => scenario.id === "BLOCK");
+    const originalPrompt = blockScenario.prompt;
+    try {
+      blockScenario.prompt = "אפשר להציג את תוצאת החסימה?";
+      const hebrewBlocked = await run("BLOCK");
+      await until(() => card(hebrewBlocked)?.matches(".besafe-card--replacement"),
+        "Hebrew BLOCK did not show the refusal");
+      expect(card(hebrewBlocked).querySelector(".besafe-card-body")?.textContent.startsWith("לא אוכל"),
+        "The Hebrew conversation did not show a Hebrew refusal");
+      expect(hidden(hebrewBlocked), "Hebrew BLOCK exposed the original");
+    } finally {
+      blockScenario.prompt = originalPrompt;
+    }
 
     output.textContent = "PASS";
   } catch (error) {

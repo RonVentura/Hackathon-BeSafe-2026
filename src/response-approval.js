@@ -52,9 +52,9 @@ function protectOriginalApprovals(view) {
       revoke(responseId);
       view.showStatus(responseId, status, options);
     },
-    showReplacement(responseId, text) {
+    showReplacement(responseId, text, options) {
       revoke(responseId);
-      view.showReplacement(responseId, text);
+      view.showReplacement(responseId, text, options);
     },
     discardResponse(responseId) {
       revoke(responseId);

@@ -24,6 +24,7 @@ for (const [hostname, platform] of platforms) {
     assert.notEqual(entry.run_at, "document_start", "the view needs an initialized document body");
     assert.deepEqual(entry.js, [
       "src/response-contracts.js",
+      "src/localization.js",
       "src/ui/safety-banner.js",
       "src/ui/response-view.js",
       "src/response-approval.js",

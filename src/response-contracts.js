@@ -82,8 +82,8 @@ const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
  *
  * @typedef {object} ResponseUI
  * @property {(responseId: ResponseId) => void} hideResponse Clears original approval for this generation.
- * @property {(responseId: ResponseId, status: Status, options?: { canRetry?: boolean, body?: string }) => void} showStatus Hides the original, accepts a plain-text body override, and offers retry on ERROR when enabled.
+ * @property {(responseId: ResponseId, status: Status, options?: { canRetry?: boolean, body?: string, locale?: "en" | "he" }) => void} showStatus Hides the original, accepts a plain-text body override with its optional language, and offers retry on ERROR when enabled.
  * @property {(responseId: ResponseId, approval: OriginalApproval) => boolean} showOriginalResponse Approves only the exact connected, uniquely tagged element while isCurrent is true. Returns false if it cannot reveal safely.
- * @property {(responseId: ResponseId, text: string) => void} showReplacement Renders the controller-provided text while keeping the original hidden.
+ * @property {(responseId: ResponseId, text: string, options?: { locale: "en" | "he" }) => void} showReplacement Renders the controller-provided text while keeping the original hidden. Canned copy may specify its language. A verified rewrite is forwarded as checked.
  * @property {(responseId: ResponseId) => void} discardResponse Clears queued instructions and removes the card and its retry control.
  */
