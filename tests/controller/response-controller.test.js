@@ -643,7 +643,7 @@ test("timeout shows ERROR once and a later ALLOW cannot reveal the reply", async
   const { advanceTime, calls, checkedInputs, controller, logs, token } = setup(() => result.promise);
   controller.onResponseStart(token, "reply");
   const check = controller.onResponseComplete("reply", completedInput);
-  advanceTime(5000);
+  advanceTime(15000);
   await check;
 
   result.resolve(filterResult("ALLOW"));
@@ -663,7 +663,7 @@ test("a result delivered after the deadline is rejected even if the timer callba
   const { advanceTime, calls, controller, timerCount, token } = setup(() => result.promise);
   controller.onResponseStart(token, "reply");
   const check = controller.onResponseComplete("reply", completedInput);
-  advanceTime(5000, false);
+  advanceTime(15000, false);
   result.resolve(filterResult("ALLOW"));
   await check;
 
@@ -801,7 +801,7 @@ test("the rewrite check gets its own deadline and rejects an ALLOW after it expi
   first.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }));
   await secondStarted.promise;
 
-  advanceTime(4999);
+  advanceTime(14999);
   assert.deepEqual(calls.at(-1), ["status", "reply", "RECHECKING", undefined]);
   assert.equal(timerCount(), 1);
   advanceTime(1);
@@ -892,7 +892,7 @@ test("retry rejects the expired attempt's ALLOW while a fresh check is pending",
   const { advanceTime, calls, checkedInputs, controller, token } = setup(() => results.shift());
   controller.onResponseStart(token, "reply");
   const check = controller.onResponseComplete("reply", completedInput);
-  advanceTime(5000);
+  advanceTime(15000);
   await check;
   assert.deepEqual(calls.at(-1), retryableError);
 
