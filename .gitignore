@@ -4,3 +4,6 @@
 
 # Installed tools (they can be downloaded again)
 node_modules/
+
+# Wrangler's local working files
+.wrangler/
