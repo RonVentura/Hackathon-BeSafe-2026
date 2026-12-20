@@ -51,7 +51,7 @@ for (const [hostname, platform] of platforms) {
       "src/ui/safety-banner.js",
       "src/ui/response-view.js",
       "src/response-approval.js",
-      "src/safety/mock-safety-filter.js",
+      "src/safety/remote-safety-filter.js",
       "src/response-controller.js",
       `src/adapters/${platform}-adapter.js`,
       entryPoint
@@ -64,7 +64,7 @@ function setup(hostname, overrides = {}) {
   const events = [];
   const logs = [];
   const ui = {};
-  const mockSafetyFilter = { checkResponse() {} };
+  const remoteSafetyFilter = { checkResponse() {} };
   const tokens = [];
   const controller = {
     retryCheck(id) {
@@ -82,7 +82,7 @@ function setup(hostname, overrides = {}) {
   const context = {
     location: { hostname },
     console: { debug: (...args) => logs.push(args) },
-    mockSafetyFilter,
+    remoteSafetyFilter,
     showBeSafeBanner(active) {
       events.push(["banner", active]);
     },
@@ -108,17 +108,17 @@ function setup(hostname, overrides = {}) {
     else context[name] = value;
   }
   vm.runInNewContext(startup, context, { filename: entryPoint });
-  return { events, logs, ui, mockSafetyFilter, controller, retry, tokens };
+  return { events, logs, ui, remoteSafetyFilter, controller, retry, tokens };
 }
 
 for (const [hostname, platform, adapter] of platforms) {
   test(`startup passes the initial token to the ${platform} adapter and routes retries`, async () => {
     const otherAdapter = platforms.find(([otherHost]) => otherHost !== hostname)[2];
-    const { events, logs, ui, mockSafetyFilter, controller, retry, tokens } = setup(hostname, { [otherAdapter]: undefined });
+    const { events, logs, ui, remoteSafetyFilter, controller, retry, tokens } = setup(hostname, { [otherAdapter]: undefined });
     await retry("synthetic-response");
 
     assert.deepEqual(events, [
-      ["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], [platform, controller, tokens[0]],
+      ["view"], ["controller", ui, remoteSafetyFilter], ["invalidate"], [platform, controller, tokens[0]],
       ["banner", true], ["retry", "synthetic-response"]
     ]);
     assert.equal(tokens.length, 1);
@@ -136,8 +136,8 @@ for (const overrides of [
   { createResponseView: undefined },
   { protectOriginalApprovals: undefined },
   { createResponseController: undefined },
-  { mockSafetyFilter: undefined },
-  { mockSafetyFilter: {} }
+  { remoteSafetyFilter: undefined },
+  { remoteSafetyFilter: {} }
 ]) {
   test(`startup skips the adapter when ${Object.keys(overrides).join()} is incomplete`, () => {
     const { events, logs } = setup("chatgpt.com", overrides);
@@ -169,20 +169,20 @@ test("startup skips view initialization when the demo page guard rejects the pag
 
 test("startup initializes the synthetic adapter when the demo page guard accepts the page", () => {
   const started = [];
-  const { events, ui, mockSafetyFilter, controller, tokens } = setup("127.0.0.1", {
+  const { events, ui, remoteSafetyFilter, controller, tokens } = setup("127.0.0.1", {
     startSyntheticAdapter: (...args) => started.push(args),
     isSyntheticDemoPage: () => true
   });
-  assert.deepEqual(events, [["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], ["banner", true]]);
+  assert.deepEqual(events, [["view"], ["controller", ui, remoteSafetyFilter], ["invalidate"], ["banner", true]]);
   assert.deepEqual(started, [[controller, tokens[0]]]);
 });
 
 test("startup invalidates pending work if adapter initialization throws", () => {
-  const { events, logs, ui, mockSafetyFilter, tokens } = setup("chatgpt.com", {
+  const { events, logs, ui, remoteSafetyFilter, tokens } = setup("chatgpt.com", {
     startChatGPTAdapter() { throw new Error("private startup exception"); }
   });
   assert.deepEqual(events, [
-    ["view"], ["controller", ui, mockSafetyFilter], ["invalidate"], ["invalidate"], ["banner", false]
+    ["view"], ["controller", ui, remoteSafetyFilter], ["invalidate"], ["invalidate"], ["banner", false]
   ]);
   assert.equal(tokens.length, 2);
   assert.notEqual(tokens[1], tokens[0]);

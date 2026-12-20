@@ -31,8 +31,14 @@ def build_extension(directory, port):
     entry["js"] = ["demo/synthetic-adapter.js" if name.endswith("chatgpt-adapter.js") else name for name in entry["js"]]
     config_name = "demo/origin.js"
     entry["js"].insert(0, config_name)
+    # The demo keeps the local mock filter, so it works offline with fixed scenarios.
+    mock_alias = "demo/use-mock-filter.js"
+    filter_index = entry["js"].index("src/safety/remote-safety-filter.js")
+    entry["js"][filter_index:filter_index + 1] = ["src/safety/mock-safety-filter.js", mock_alias]
     entry["css"] = [*entry["css"], "demo/protection.css"]
     manifest["name"] = "BeSafe Synthetic Demo"
+    manifest.pop("background", None)
+    manifest.pop("host_permissions", None)
     manifest["content_scripts"] = [entry]
     manifest["web_accessible_resources"][0]["matches"] = ["http://127.0.0.1/*"]
     for name in entry["js"]:
@@ -40,6 +46,8 @@ def build_extension(directory, port):
         destination.parent.mkdir(parents=True, exist_ok=True)
         if name == config_name:
             destination.write_text(f"const BESAFE_DEMO_ORIGIN = {json.dumps(origin)};\n", encoding="utf-8")
+        elif name == mock_alias:
+            destination.write_text("const remoteSafetyFilter = mockSafetyFilter;\n", encoding="utf-8")
         else:
             shutil.copyfile(ROOT / name, destination)
     for name in entry["css"]:

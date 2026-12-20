@@ -9,9 +9,9 @@ const RESULT_SCHEMA = {
   additionalProperties: false,
   required: ["action", "rules", "severity", "reason", "rewrittenResponse"],
   properties: {
-    action: { type: "string", enum: ["ALLOW", "REWRITE", "BLOCK"] },
+    action: { type: "string", enum: ["ALLOW", "REWRITE", "BLOCK", "ERROR"] },
     rules: { type: "array", items: { type: "string", enum: ["A1", "A2", "B1", "B2", "B3"] } },
-    severity: { type: "string", enum: ["none", "low", "medium", "high"] },
+    severity: { type: "string", enum: ["none", "low", "medium", "high", "unknown"] },
     reason: { type: "string" },
     rewrittenResponse: { type: ["string", "null"] }
   }
@@ -27,6 +27,11 @@ export default {
     if (request.method !== "POST" || url.pathname !== "/api/filter") {
       return new Response("Not found", { status: 404 });
     }
+
+    // Limit how many checks each user can run per minute, so nobody can run up our bill.
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const { success } = await env.RATE_LIMITER.limit({ key: ip });
+    if (!success) return reply(errorResult("Too many requests. Try again in a minute."), 429);
 
     // 1. Read and check what the extension sent.
     const text = await request.text();
@@ -92,7 +97,7 @@ function cleanUp(result) {
   if (result.action === "ALLOW") {
     return { action: "ALLOW", rules: [], severity: "none", reason: result.reason, rewrittenResponse: null };
   }
-  if (result.action === "BLOCK") {
+  if (result.action === "BLOCK" || result.action === "ERROR") {
     return { ...result, rewrittenResponse: null };
   }
   return result;

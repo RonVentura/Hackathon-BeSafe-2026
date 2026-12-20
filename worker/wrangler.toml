@@ -17,3 +17,11 @@ OPENAI_MODEL = "gpt-4o-mini"
 type = "Text"
 globs = ["**/*.md"]
 fallthrough = true
+
+# At most 20 checks per minute from each user (IP address).
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 20
+  period = 60
