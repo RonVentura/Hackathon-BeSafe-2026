@@ -29,6 +29,10 @@ function startGeminiAdapter(controller, initialToken) {
         'input-area-v2, .input-area, .input-area-container, ' +
         '.input-container, bard-text-input, .text-input-field, rich-textarea';
 
+    const RESPONSE_ACTIONS_SELECTOR =
+        "message-actions, .action-bar, .response-actions, .response-footer, .response-container-footer";
+    const REGENERATE_SELECTOR = 'button[data-test-id="regenerate-button"]';
+
     let currentToken = initialToken;
     let path = location.pathname;
     let active = null;
@@ -275,6 +279,13 @@ function startGeminiAdapter(controller, initialToken) {
         );
 
         return latest[latest.length - 1] || null;
+
+    }
+
+    function findUncheckedReply(root) {
+        if (!root) return null;
+        return Array.from(root.querySelectorAll(RESPONSE_SELECTOR))
+            .find(reply => !reply.hasAttribute(ID_ATTRIBUTE)) || null;
     }
 
     function getInput(work) {
@@ -467,12 +478,33 @@ function startGeminiAdapter(controller, initialToken) {
         return true;
     }
 
+    function getNativeActionReply(control, root) {
+        if (!root || !control ||
+            (!control.closest(RESPONSE_ACTIONS_SELECTOR) && !control.matches(REGENERATE_SELECTOR))) {
+            return null;
+        }
+
+        const reply = control.closest(RESPONSE_SELECTOR);
+        if (reply && root.contains(reply)) return reply;
+
+        const turn = control.closest(".conversation-container");
+        if (!turn || !root.contains(turn)) return null;
+
+        const replies = turn.querySelectorAll(RESPONSE_SELECTOR);
+        return replies.length === 1 ? replies[0] : null;
+    }
+
     function handleClick(event) {
         handleNavigation();
 
         if (!(event.target instanceof Element)) return;
 
         const target = event.target;
+        if (target.closest("[data-besafe-brand]")) {
+            menuTarget = null;
+            return;
+        }
+
         const button = target.closest("button");
         const stopButton = getStopButton();
 
@@ -481,38 +513,32 @@ function startGeminiAdapter(controller, initialToken) {
             return;
         }
 
-        if (button && /more actions|עוד פעולות/i.test(
+        const root = getConversationRoot();
+        const nativeReply = getNativeActionReply(button, root);
+        if (nativeReply && /more actions|עוד פעולות/i.test(
             [
                 button.getAttribute("aria-label"),
                 button.getAttribute("title")
             ].filter(Boolean).join(" ")
         )) {
-            menuTarget = button.closest(RESPONSE_SELECTOR) ||
-                getLatestResponse(getConversationRoot(), false);
+            menuTarget = nativeReply;
             return;
         }
 
-        const menuItem = target.closest(
-            '[role="menuitem"], button, [role="button"]'
-        );
-
-        if (menuItem && /^(?:retry|regenerate|try again|נסה שוב|יצירה מחדש)$/i.test(
-            (menuItem.textContent || "").trim()
-        )) {
-            const root = getConversationRoot();
-            const reply = menuTarget &&
-                root?.contains(menuTarget)
-                ? menuTarget
-                : target.closest(RESPONSE_SELECTOR) ||
-                    getLatestResponse(root, false);
-
-            menuTarget = null;
-
-            if (reply) startResponse(reply);
-            return;
-        }
-
+        const menuItem = target.closest('[role="menuitem"]');
+        const control = menuItem || button || target.closest('[role="button"]');
+        const reply = menuItem?.closest('[role="menu"]') && menuTarget && root?.contains(menuTarget)
+            ? menuTarget
+            : getNativeActionReply(control, root);
         menuTarget = null;
+
+        if (reply && (control.matches(REGENERATE_SELECTOR) || [
+            control.getAttribute("aria-label"),
+            control.getAttribute("mattooltip"),
+            control.textContent
+        ].some(label => /^(?:retry|regenerate|try again|נסה שוב|יצירה מחדש)$/i.test(label?.trim())))) {
+            startResponse(reply);
+        }
     }
 
     function handleApprovedMutation(mutations) {
@@ -574,6 +600,11 @@ function startGeminiAdapter(controller, initialToken) {
         }
 
         wasStreaming = streaming;
+
+        if (!active && !streaming) {
+            const unchecked = findUncheckedReply(getConversationRoot());
+            if (unchecked) startResponse(unchecked, "");
+        }
 
         if (!active) return;
 

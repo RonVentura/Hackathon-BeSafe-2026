@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { catalogs, catalogI18n } = require("../localization/catalog-fixture.js");
 
 const filename = path.resolve(__dirname, "../../src/adapters/chatgpt-adapter.js");
 const source = fs.readFileSync(filename, "utf8");
@@ -912,6 +913,7 @@ test("blocking Read Aloud leaves Retry and unrelated buttons working", () => {
 // controller. Only the filter results and the card renderer are stubbed.
 const runtimeSource = [
   "src/response-contracts.js",
+  "src/localization.js",
   "src/response-approval.js",
   "src/response-controller.js",
   "src/adapters/chatgpt-adapter.js"
@@ -944,6 +946,7 @@ function integrationSetup(checkResponse) {
     `const Date = __clock;\n${runtimeSource}\n({ protectOriginalApprovals, createResponseController, startChatGPTAdapter });`,
     {
       __clock: { now: () => now },
+      chrome: { i18n: catalogI18n() },
       location,
       Element: FakeElement,
       MutationObserver: FakeMutationObserver,
@@ -970,7 +973,10 @@ function integrationSetup(checkResponse) {
     ui: runtime.protectOriginalApprovals({
       hideResponse: record("hide"),
       showStatus: record("status"),
-      showReplacement: record("replacement"),
+      showReplacement(id, text, options) {
+        if (options) view.push(["replacement", id, text, options.locale]);
+        else record("replacement")(id, text);
+      },
       discardResponse: record("discard")
     }),
     safetyFilter: {
@@ -1055,7 +1061,7 @@ test("real controller: BLOCK keeps the original hidden and blocks Read Aloud", a
   const env = integrationSetup(() => decision("BLOCK", { rules: ["A1"], severity: "high" }));
   const answer = await env.answer("Unsafe original");
 
-  assert.equal(env.view.at(-1)[0], "replacement");
+  assert.deepEqual(env.view.at(-1), ["replacement", "id-1", catalogs.en.safety_refusal_en.message, "en"]);
   assert.equal(isShown(answer), false);
   assert.ok(wasBlocked(env.readAloud(answer)));
 });
