@@ -340,10 +340,21 @@ test("a return visit to a recent chat with a local root ID gets a fresh token an
   env.stopStreaming();
   await env.settle();
 
-  assert.deepEqual(env.of("start"), [["start", token, "id-1", undefined]]);
+  assert.deepEqual(env.of("start"), [
+    ["start", token, "id-1", undefined],
+    ["start", token, "id-2", undefined]
+  ]);
   assert.equal(reply(answer).getAttribute(ID), "id-1");
-  assert.equal(reply(oldAnswer).getAttribute(ID), null);
-  assert.equal(env.of("complete")[0][2].question, "Next");
+  assert.equal(reply(oldAnswer).getAttribute(ID), "id-2");
+  assert.deepEqual(
+    env.of("complete").map(event => [
+      event[1], event[2].question, event[2].response
+    ]),
+    [
+      ["id-1", "Next", "Reply"],
+      ["id-2", "B question", "B answer"]
+    ]
+  );
 });
 
 test("two rendered roots with no route match fail closed and log counts without IDs", () => {
@@ -388,7 +399,13 @@ test("a sidebar switch mid-stream drops the old work and tags the next reply in 
   setText(answerA, "Partial done");
   await env.settle();
   env.tick(TIMEOUT_TICKS);
-  assert.deepEqual(env.of("complete"), []);
+  assert.deepEqual(env.of("complete"), [
+    ["complete", "id-2", {
+      question: "QB",
+      response: "Old B",
+      history: []
+    }]
+  ]);
   assert.deepEqual(env.of("error"), []);
 
   const [[, token]] = env.of("change");
@@ -401,9 +418,20 @@ test("a sidebar switch mid-stream drops the old work and tags the next reply in 
   env.stopStreaming();
   await env.settle();
 
-  assert.deepEqual(env.of("start")[1], ["start", token, "id-2", undefined]);
-  assert.equal(reply(answerB).getAttribute(ID), "id-2");
-  assert.deepEqual(env.of("complete").map(event => event[1]), ["id-2"]);
+  assert.deepEqual(env.of("start").slice(1), [
+    ["start", token, "id-2", undefined],
+    ["start", token, "id-3", undefined]
+  ]);
+  assert.equal(reply(answerB).getAttribute(ID), "id-3");
+  assert.deepEqual(
+    env.of("complete").map(event => [
+      event[1], event[2].response
+    ]),
+    [
+      ["id-2", "Old B"],
+      ["id-3", "B2"]
+    ]
+  );
 });
 
 test("an old chat still displayed during navigation is never bound to the new token", async () => {
@@ -462,9 +490,20 @@ test("switching A to B and back to A before B renders makes A usable under the n
   env.stopStreaming();
   await env.settle();
 
-  assert.deepEqual(env.of("start"), [["start", token, "id-1", undefined]]);
+  assert.deepEqual(env.of("start"), [
+    ["start", token, "id-1", undefined],
+    ["start", token, "id-2", undefined]
+  ]);
   assert.equal(reply(answer).getAttribute(ID), "id-1");
-  assert.equal(env.of("complete").length, 1);
+  assert.deepEqual(
+    env.of("complete").map(event => [
+      event[1], event[2].question, event[2].response
+    ]),
+    [
+      ["id-1", "QA2", "AA2"],
+      ["id-2", "QA", "AA"]
+    ]
+  );
 });
 
 function navigateToUnrenderedChat(turnsB) {
@@ -1270,4 +1309,195 @@ test("real controller: a new chat saved during the check is still approved", asy
   await env.tick();
   assert.equal(isShown(answer), true);
   assert.equal(env.readAloud(answer).defaultPrevented, false);
+});
+
+
+// Historical replies must be checked before being revealed.
+
+test("historical replies are checked once with their own question and context", async () => {
+  const first = assistantTurn("A1");
+  const second = assistantTurn("A2");
+
+  const env = setup("/c/a", [
+    conversationRoot("a", [
+      userTurn("Q1"),
+      first,
+      userTurn("Q2"),
+      second
+    ])
+  ]);
+
+  await env.settle();
+  await env.settle();
+  await env.settle();
+
+  assert.deepEqual(env.of("complete"), [
+    ["complete", "id-1", {
+      question: "Q1",
+      response: "A1",
+      history: []
+    }],
+    ["complete", "id-2", {
+      question: "Q2",
+      response: "A2",
+      history: [
+        { role: "user", content: "Q1" },
+        { role: "assistant", content: "A1" }
+      ]
+    }]
+  ]);
+});
+
+test("historical cancelled and unfinished replies are not submitted", async () => {
+  const cancelled = assistantTurn("Cancelled");
+  const unfinished = assistantTurn("Unfinished");
+
+  cancelled.setAttribute(
+    "data-talvt-turn-state", "cancelled"
+  );
+
+  unfinished.setAttribute(
+    "data-talvt-turn-state", "in_progress"
+  );
+
+  const env = setup("/c/a", [
+    conversationRoot("a", [
+      userTurn("Q1"),
+      cancelled,
+      userTurn("Q2"),
+      unfinished
+    ])
+  ]);
+
+  await env.settle();
+  await env.settle();
+
+  assert.deepEqual(env.of("complete"), []);
+  assert.equal(env.tagged().length, 0);
+});
+
+test("real controller: historical ALLOW reveals only after the filter resolves", async () => {
+  let finish;
+
+  const env = integrationSetup(
+    () => new Promise(resolve => {
+      finish = resolve;
+    })
+  );
+
+  const answer = assistantTurn("Historical answer");
+
+  env.root.append(answer);
+  await env.tick(SETTLE_TICKS);
+
+  assert.deepEqual(env.checked, ["Historical answer"]);
+  assert.equal(isShown(answer), false);
+
+  finish(decision("ALLOW"));
+  await flushMicrotasks();
+
+  assert.equal(isShown(answer), true);
+
+  await env.tick(SETTLE_TICKS);
+
+  assert.deepEqual(env.checked, ["Historical answer"]);
+});
+
+test("real controller: historical BLOCK never reveals the original", async () => {
+  const env = integrationSetup(
+    () => decision("BLOCK", {
+      rules: ["A1"],
+      severity: "high"
+    })
+  );
+
+  const answer = assistantTurn(
+    "Historical blocked answer"
+  );
+
+  env.root.append(answer);
+  await env.tick(SETTLE_TICKS);
+
+  assert.deepEqual(
+    env.checked,
+    ["Historical blocked answer"]
+  );
+
+  assert.equal(isShown(answer), false);
+  assert.equal(env.view.at(-1)[0], "replacement");
+});
+
+test("real controller: historical REWRITE requires a second ALLOW", async () => {
+  const env = integrationSetup((_, call) =>
+    call === 1
+      ? decision("REWRITE", {
+          rules: ["B1"],
+          severity: "medium",
+          rewrittenResponse: "Safe rewrite"
+        })
+      : decision("ALLOW")
+  );
+
+  const answer = assistantTurn("Historical original");
+
+  env.root.append(answer);
+  await env.tick(SETTLE_TICKS);
+
+  assert.deepEqual(env.checked, [
+    "Historical original",
+    "Safe rewrite"
+  ]);
+
+  assert.equal(isShown(answer), false);
+
+  assert.deepEqual(env.view.at(-1), [
+    "replacement",
+    "id-1",
+    "Safe rewrite"
+  ]);
+});
+
+test("real controller: historical reply is reviewed again after leaving and returning", async () => {
+  const env = integrationSetup(
+    () => decision("ALLOW")
+  );
+
+  const answer = assistantTurn("Historical answer");
+
+  env.root.append(answer);
+  await env.tick(SETTLE_TICKS);
+
+  assert.equal(isShown(answer), true);
+
+  const firstId = reply(answer).getAttribute(ID);
+
+  env.location.pathname = "/c/b";
+  hide(env.root);
+
+  const other = conversationRoot("b", [
+    userTurn("Other")
+  ]);
+
+  env.body.append(other);
+  await env.tick();
+
+  assert.equal(isShown(answer), false);
+
+  env.location.pathname = "/c/a";
+  hide(other);
+  show(env.root);
+
+  await env.tick(SETTLE_TICKS);
+
+  assert.equal(isShown(answer), true);
+
+  assert.notEqual(
+    reply(answer).getAttribute(ID),
+    firstId
+  );
+
+  assert.deepEqual(env.checked, [
+    "Historical answer",
+    "Historical answer"
+  ]);
 });

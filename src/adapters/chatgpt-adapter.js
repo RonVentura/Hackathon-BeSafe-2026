@@ -1,8 +1,7 @@
-﻿
+
 // ChatGPT Adapter - Shared Controller Integration
 
 function startChatGPTAdapter(controller, initialToken) {
-
     const CHECK_INTERVAL = 300;
     const HISTORY_LIMIT = 6;
     const EXTRACTION_TIMEOUT = 8000;
@@ -32,21 +31,22 @@ function startChatGPTAdapter(controller, initialToken) {
     let path = location.pathname;
     let active = null;
 
-    // Root displayed on the most recent tick, and the route it belonged to.
     let lastRoot = null;
     let lastRootPath = null;
     let lastRootNativeId = null;
-
-    // Root of the conversation we navigated away from. It must not be
-    // bound to the new token while it is still displayed during navigation.
     let staleRoot = null;
-
     let lastDiagnostic = "";
 
     let menuTarget = null;
     let previousReplies = new Map();
     let previousRepliesRoot = null;
     let wasStreaming = false;
+
+    // Historical reply management
+    let historicalReplies = new WeakMap();
+    let currentResponseIds = new Set();
+    let historicalPending = null;
+    let historicalRoot = null;
 
     function isTemporary(value) {
         return value === "/" ||
@@ -100,9 +100,6 @@ function startChatGPTAdapter(controller, initialToken) {
             location.pathname !== staleRoot.path;
     }
 
-    // ChatGPT keeps the native root ID of a new chat (local-chatgpt-...)
-    // after the URL becomes a saved route, so the displayed root is the
-    // reliable signal. Ambiguity fails closed.
     function getConversationRoot() {
         const roots = getRenderedRoots();
         let root = null;
@@ -121,7 +118,6 @@ function startChatGPTAdapter(controller, initialToken) {
         return root && !isStale(root) ? root : null;
     }
 
-    // Counts only: no conversation IDs or text.
     function reportRootState(root) {
         let summary = "";
 
@@ -173,13 +169,6 @@ function startChatGPTAdapter(controller, initialToken) {
             : [];
     }
 
-    function findUncheckedReply(root) {
-        if (!root) return null;
-        return getReplies(root)
-            .find(reply => !reply.hasAttribute(ID_ATTRIBUTE)) || null;
-    }
-
-    // Replies after the last user message, in document order.
     function getLatestReplies(root) {
         const elements = [...root.querySelectorAll(
             `${USER_SELECTOR}, ${REPLY_SELECTOR}`
@@ -217,9 +206,6 @@ function startChatGPTAdapter(controller, initialToken) {
             .join("\n");
     }
 
-    // Approval reveals the whole reply container, but the filter only
-    // sees the text blocks. Detects any other text, and media, which the
-    // filter cannot check. The role heading is ChatGPT's own label.
     function hasUncheckedContent(reply) {
         if (reply.querySelector(MEDIA_SELECTOR)) return true;
 
@@ -239,8 +225,6 @@ function startChatGPTAdapter(controller, initialToken) {
         );
     }
 
-    // The complete text approval would reveal, or null if the reply is
-    // empty or contains anything the filter would not see.
     function getFinalText(reply) {
         return hasUncheckedContent(reply)
             ? null
@@ -259,6 +243,142 @@ function startChatGPTAdapter(controller, initialToken) {
     function refreshBaseline() {
         previousRepliesRoot = getConversationRoot();
         previousReplies = snapshotReplies(previousRepliesRoot);
+    }
+
+    // Do not review unfinished or cancelled historical replies.
+    function isHistoricalTurnReady(reply) {
+        const turn = reply.closest("[data-turn-key]");
+
+        const unfinished =
+            '[data-talvt-turn-state="cancelled"], ' +
+            '[data-talvt-turn-state="in_progress"]';
+
+        return !turn?.matches(unfinished) &&
+            !turn?.querySelector(unfinished);
+    }
+
+    // Review historical replies after refresh or navigation.
+    function reviewHistoricalReplies(root, now) {
+        if (!root || active || getStopButton()) return;
+
+        if (historicalRoot !== root) {
+            historicalRoot = root;
+            historicalReplies = new WeakMap();
+        }
+
+        for (const reply of getReplies(root)) {
+            const existingId = reply.getAttribute(ID_ATTRIBUTE);
+
+            if (currentResponseIds.has(existingId)) continue;
+
+            if (!isHistoricalTurnReady(reply)) {
+                historicalReplies.delete(reply);
+                continue;
+            }
+
+            const input = getInput({
+                token: currentToken,
+                root,
+                reply
+            }, false);
+
+            if (!input?.question || !input.response) {
+                historicalReplies.delete(reply);
+                continue;
+            }
+
+            const candidate = JSON.stringify(input);
+            const record = historicalReplies.get(reply);
+
+            if (!record || record.candidate !== candidate) {
+                historicalReplies.set(reply, {
+                    candidate,
+                    stableAt: now
+                });
+
+                continue;
+            }
+
+            if (
+                historicalPending ||
+                now - record.stableAt < SETTLE_TIME
+            ) {
+                continue;
+            }
+
+            const work = {
+                id: crypto.randomUUID(),
+                token: currentToken,
+                root,
+                reply
+            };
+
+            if (!tagReply(work, reply)) continue;
+
+            const checkedInput = getInput(work);
+
+            if (
+                !checkedInput ||
+                JSON.stringify(checkedInput) !== candidate
+            ) {
+                reply.removeAttribute(ID_ATTRIBUTE);
+                historicalReplies.delete(reply);
+                continue;
+            }
+
+            currentResponseIds.add(work.id);
+            historicalPending = work;
+            historicalReplies.delete(reply);
+
+            const binding = createBinding(work);
+
+            const historicalBinding = {
+                element: binding.element,
+
+                readText() {
+                    const text = binding.readText();
+
+                    return text !== null &&
+                        isHistoricalTurnReady(reply)
+                        ? text
+                        : null;
+                }
+            };
+
+            Promise.resolve()
+                .then(() => {
+                    if (
+                        work.token !== currentToken ||
+                        !historicalBinding.readText()
+                    ) {
+                        return;
+                    }
+
+                    controller.onResponseStart(
+                        work.token,
+                        work.id
+                    );
+
+                    return controller.onResponseComplete(
+                        work.id,
+                        checkedInput,
+                        historicalBinding
+                    );
+                })
+                .catch(() => {
+                    if (work.token === currentToken) {
+                        controller.onResponseError(work.id);
+                    }
+                })
+                .finally(() => {
+                    if (historicalPending === work) {
+                        historicalPending = null;
+                    }
+                });
+
+            // Only one historical review at a time.
+            break;
+        }
     }
 
     function getMessages(root) {
@@ -314,14 +434,20 @@ function startChatGPTAdapter(controller, initialToken) {
         return messages;
     }
 
-    function getInput(work) {
+    function getInput(work, requireTag = true) {
         const root = getConversationRoot();
 
-        if (!root ||
+        if (
+            !root ||
             work.token !== currentToken ||
             !work.reply ||
             !root.contains(work.reply) ||
-            work.reply.getAttribute(ID_ATTRIBUTE) !== work.id) {
+            (work.root && root !== work.root) ||
+            (
+                requireTag &&
+                work.reply.getAttribute(ID_ATTRIBUTE) !== work.id
+            )
+        ) {
             return null;
         }
 
@@ -366,9 +492,6 @@ function startChatGPTAdapter(controller, initialToken) {
 
         if (root) return root === work.root;
 
-        // A dialog can mark the page behind it aria-hidden or inert.
-        // The bound root still counts if it is displayed and no other
-        // root is. Anything else is ambiguous.
         const rect = work.root?.getBoundingClientRect();
 
         return Boolean(rect) &&
@@ -378,22 +501,24 @@ function startChatGPTAdapter(controller, initialToken) {
             getRenderedRoots().length === 0;
     }
 
-    // Lets the controller confirm that the checked text is still the text
-    // in this exact reply. readText returns null for obsolete replies.
     function createBinding(work) {
         const { reply: element, id, token } = work;
 
         return {
             element,
+
             readText() {
-                // The URL can change up to one tick before the token does.
-                if (token !== currentToken ||
-                    (location.pathname !== path &&
-                        !continuesConversation(location.pathname)) ||
+                if (
+                    token !== currentToken ||
+                    (
+                        location.pathname !== path &&
+                        !continuesConversation(location.pathname)
+                    ) ||
                     !element.isConnected ||
                     element.getAttribute(ID_ATTRIBUTE) !== id ||
                     !work.root?.contains(element) ||
-                    !isBoundRootActive(work)) {
+                    !isBoundRootActive(work)
+                ) {
                     return null;
                 }
 
@@ -405,9 +530,11 @@ function startChatGPTAdapter(controller, initialToken) {
     function tagReply(work, reply) {
         const root = getConversationRoot();
 
-        if (!root ||
+        if (
+            !root ||
             work.token !== currentToken ||
-            !root.contains(reply)) {
+            !root.contains(reply)
+        ) {
             return false;
         }
 
@@ -431,9 +558,10 @@ function startChatGPTAdapter(controller, initialToken) {
         return true;
     }
 
-    // previousText: the reviewed text of retryTarget, when its content was
-    // replaced in place without a Retry click.
-    function startResponse(retryTarget = null, previousText = undefined) {
+    function startResponse(
+        retryTarget = null,
+        previousText = undefined
+    ) {
         const replacesResponseId =
             retryTarget?.getAttribute(ID_ATTRIBUTE) || undefined;
 
@@ -446,16 +574,17 @@ function startChatGPTAdapter(controller, initialToken) {
         active = {
             id: crypto.randomUUID(),
             token: currentToken,
-            // Bound when the reply is first tagged.
             root: null,
             reply: null,
             retryTarget,
             baseline: retryTarget
                 ? snapshotReplies(root)
                 : new Map(previousReplies),
+
             baselineRoot: retryTarget
                 ? root
                 : previousRepliesRoot,
+
             rebaselined: false,
             startedAt: Date.now(),
             sawStreaming: false,
@@ -474,6 +603,8 @@ function startChatGPTAdapter(controller, initialToken) {
             retryTarget.removeAttribute(APPROVED_ATTRIBUTE);
         }
 
+        currentResponseIds.add(active.id);
+
         controller.onResponseStart(
             active.token,
             active.id,
@@ -485,37 +616,39 @@ function startChatGPTAdapter(controller, initialToken) {
         }
     }
 
-    // Approval covers only the text that was reviewed. ChatGPT can swap
-    // other text into the same container (version arrows, edits), so
-    // revoke approval synchronously, before the next paint.
     const approvedText = new WeakMap();
 
     function guardApproval(reply) {
         const approved =
             reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
+
         const id = reply.getAttribute(ID_ATTRIBUTE);
         const text = getFinalText(reply);
         const record = approvedText.get(reply);
 
         const unchecked = approved && text === null;
 
-        if (!unchecked &&
-            (!record || record.id !== id || record.text === text)) {
-            if (approved) approvedText.set(reply, { id, text });
-            else approvedText.delete(reply);
+        if (
+            !unchecked &&
+            (!record || record.id !== id || record.text === text)
+        ) {
+            if (approved) {
+                approvedText.set(reply, { id, text });
+            } else {
+                approvedText.delete(reply);
+            }
+
             return;
         }
 
-        // The content changed. The shared approval guard may already have
-        // revoked approval, so do not rely on the marker here.
         reply.removeAttribute(APPROVED_ATTRIBUTE);
         approvedText.delete(reply);
 
-        // Review the new content, unless another reply is in progress.
-        // A null baseline lets the same text be reviewed again if the
-        // unchecked content goes away; otherwise the review times out.
         if (!active && getConversationRoot()?.contains(reply)) {
-            startResponse(reply, text === null ? null : record.text);
+            startResponse(
+                reply,
+                text === null ? null : record.text
+            );
         }
     }
 
@@ -532,7 +665,9 @@ function startChatGPTAdapter(controller, initialToken) {
             if (reply) replies.add(reply);
         }
 
-        for (const reply of replies) guardApproval(reply);
+        for (const reply of replies) {
+            guardApproval(reply);
+        }
     });
 
     function findActiveReply(work) {
@@ -550,12 +685,11 @@ function startChatGPTAdapter(controller, initialToken) {
             return work.reply;
         }
 
-        // A baseline from another root (or none) cannot tell existing
-        // replies from new ones. Start over against this root.
         if (work.baselineRoot !== root) {
             work.baseline = snapshotReplies(root);
             work.baselineRoot = root;
             work.rebaselined = true;
+
             return null;
         }
 
@@ -591,15 +725,14 @@ function startChatGPTAdapter(controller, initialToken) {
             : null;
     }
 
-    // A temporary route becoming a saved route continues the same
-    // conversation only if the same root element is still displayed.
-    // Compares the new URL with the last handled one, without side effects.
     function continuesConversation(nextPath) {
-        if (!lastRoot?.isConnected ||
+        if (
+            !lastRoot?.isConnected ||
             lastRootPath !== path ||
             !isTemporary(path) ||
             !nextPath.startsWith("/c/") ||
-            getConversationRoot() !== lastRoot) {
+            getConversationRoot() !== lastRoot
+        ) {
             return false;
         }
 
@@ -641,6 +774,12 @@ function startChatGPTAdapter(controller, initialToken) {
 
         currentToken = controller.onConversationChange();
 
+        // Reset historical review state for the new visit.
+        historicalReplies = new WeakMap();
+        currentResponseIds = new Set();
+        historicalPending = null;
+        historicalRoot = null;
+
         refreshBaseline();
 
         wasStreaming = false;
@@ -669,9 +808,6 @@ function startChatGPTAdapter(controller, initialToken) {
         );
     }
 
-    // Replies a Read Aloud control could play. Menus render outside the
-    // turn, so use the open menu button. It is more reliable than
-    // menuTarget, which misses menus opened with the keyboard.
     function getControlReplies(control) {
         let turn = control.closest("[data-turn-key]");
 
@@ -707,11 +843,10 @@ function startChatGPTAdapter(controller, initialToken) {
         const target = event.target;
         const button = target.closest("button");
         const menuItem = target.closest('[role="menuitem"]');
+
         const control = menuItem ||
             (button?.closest("[data-turn-key]") ? button : null);
 
-        // Read Aloud controls sit outside the hidden reply, so hiding the
-        // text does not disable them. Unknown targets fail closed.
         if (control && isReadAloud(control)) {
             const replies = getControlReplies(control);
 
@@ -729,6 +864,7 @@ function startChatGPTAdapter(controller, initialToken) {
 
         if (button?.getAttribute("aria-label") === "More actions") {
             const turn = button.closest("[data-turn-key]");
+
             const replies = turn
                 ? [...turn.querySelectorAll(REPLY_SELECTOR)]
                 : [];
@@ -740,19 +876,18 @@ function startChatGPTAdapter(controller, initialToken) {
             return;
         }
 
-        if (menuItem &&
+        if (
+            menuItem &&
             /^(retry|regenerate|try again)$/i.test(
                 menuItem.textContent.trim()
-            )) {
-
+            )
+        ) {
             const root = getConversationRoot();
             const reply = menuTarget;
 
             menuTarget = null;
 
             if (!reply || !root?.contains(reply)) {
-
-                // Fail closed if the target cannot be identified.
                 const replies = root
                     ? getReplies(root)
                     : [...document.querySelectorAll(REPLY_SELECTOR)];
@@ -797,13 +932,17 @@ function startChatGPTAdapter(controller, initialToken) {
 
         wasStreaming = streaming;
 
-        if (!active && !streaming) {
-            const unchecked = findUncheckedReply(getConversationRoot());
-            if (unchecked) startResponse(unchecked, "");
-        }
-
         if (!active) {
             refreshBaseline();
+
+            // Review existing replies when no generation is active.
+            if (!streaming) {
+                reviewHistoricalReplies(
+                    previousRepliesRoot,
+                    now
+                );
+            }
+
             return;
         }
 
@@ -819,9 +958,13 @@ function startChatGPTAdapter(controller, initialToken) {
         if (reply && tagReply(work, reply)) {
             const text = getReplyText(reply);
 
-            if (text &&
-                (!work.baseline.has(reply) ||
-                text !== work.baseline.get(reply))) {
+            if (
+                text &&
+                (
+                    !work.baseline.has(reply) ||
+                    text !== work.baseline.get(reply)
+                )
+            ) {
                 work.freshContent = true;
             }
         }
@@ -831,6 +974,7 @@ function startChatGPTAdapter(controller, initialToken) {
             work.endedAt = null;
             work.stableAt = null;
             work.candidate = null;
+
             return;
         }
 
@@ -838,6 +982,7 @@ function startChatGPTAdapter(controller, initialToken) {
             active = null;
             controller.onResponseCancelled(work.id);
             refreshBaseline();
+
             return;
         }
 
@@ -900,10 +1045,6 @@ function startChatGPTAdapter(controller, initialToken) {
         }
     }
 
-    // [data-response-starting] is the role="status" indicator shown while
-    // a response starts, outside the reply container.
-    // Elements after the reply are not used: BeSafe inserts its own cards
-    // there. [data-spacing="activity"] wraps question and answer.
     const MESSAGE_SELECTOR =
         `${USER_SELECTOR}, ${ASSISTANT_SELECTOR}, ${REPLY_SELECTOR}`;
 
@@ -912,7 +1053,6 @@ function startChatGPTAdapter(controller, initialToken) {
 
         if (!root) return [];
 
-        // Never return question or answer content.
         return [
             ...root.querySelectorAll("[data-response-starting]")
         ].filter(element =>
@@ -953,10 +1093,14 @@ function startChatGPTAdapter(controller, initialToken) {
         previousRepliesRoot = null;
 
         previousReplies.clear();
+
+        historicalReplies = new WeakMap();
+        currentResponseIds.clear();
+        historicalPending = null;
+        historicalRoot = null;
     }
 
     stopAdapter.getThinkingElements = getThinkingElements;
 
     return stopAdapter;
 }
-
