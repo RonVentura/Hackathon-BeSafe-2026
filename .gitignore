@@ -1,0 +1,6 @@
+# Secrets. Never commit these.
+.env
+.dev.vars
+
+# Installed tools (they can be downloaded again)
+node_modules/

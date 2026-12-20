@@ -22,7 +22,7 @@
   if (typeof showBeSafeBanner !== "function" ||
       typeof createResponseView !== "function" || typeof protectOriginalApprovals !== "function" ||
       typeof createResponseController !== "function" ||
-      typeof mockSafetyFilter === "undefined" || typeof mockSafetyFilter?.checkResponse !== "function") {
+      typeof remoteSafetyFilter === "undefined" || typeof remoteSafetyFilter?.checkResponse !== "function") {
     console.debug("BeSafe startup", "shared dependency unavailable");
     showBanner(false);
     return;
@@ -35,7 +35,7 @@
         return controller.retryCheck(responseId);
       }
     }));
-    controller = createResponseController({ ui, safetyFilter: mockSafetyFilter });
+    controller = createResponseController({ ui, safetyFilter: remoteSafetyFilter });
     const initialConversationToken = controller.onConversationChange();
     startAdapter(controller, initialConversationToken);
   } catch {

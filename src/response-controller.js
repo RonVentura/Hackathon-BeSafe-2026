@@ -4,7 +4,7 @@
  */
 function createResponseController(dependencies) {
   const { ui, safetyFilter, localization = BESAFE_LOCALIZATION } = dependencies;
-  const checkTimeoutMs = 5000;
+  const checkTimeoutMs = 15000;
   const interrupted = Symbol("check interrupted");
   const responseConversations = new Map();
   let conversationToken;

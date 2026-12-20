@@ -1,0 +1,19 @@
+# The name of the server. It becomes part of its internet address.
+name = "besafe-filter"
+
+# Which file holds the server's code.
+main = "src/index.js"
+
+# Which version of Cloudflare's features to use. Today's date is fine.
+compatibility_date = "2026-12-01"
+
+# Settings that are NOT secret.
+[vars]
+# A fast, low-cost model. Check OpenAI's models page for current names.
+OPENAI_MODEL = "gpt-4o-mini"
+
+# Lets the code read the filter instructions from a .md file.
+[[rules]]
+type = "Text"
+globs = ["**/*.md"]
+fallthrough = true

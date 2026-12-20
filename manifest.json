@@ -5,6 +5,11 @@
   "default_locale": "en",
   "description": "__MSG_brand_tagline__",
   "permissions": ["storage"],
+  "background": { "service_worker": "src/background.js" },
+  "host_permissions": [
+    "http://localhost:8787/*",
+    "https://besafe-filter.besafe-team.workers.dev/*"
+  ],
   "web_accessible_resources": [
     {
       "resources": ["assets/brand/besafe-mascot.svg"],
@@ -34,7 +39,7 @@
         "src/ui/safety-banner.js",
         "src/ui/response-view.js",
         "src/response-approval.js",
-        "src/safety/mock-safety-filter.js",
+        "src/safety/remote-safety-filter.js",
         "src/response-controller.js",
         "src/adapters/chatgpt-adapter.js",
         "src/content-script.js"
@@ -49,7 +54,7 @@
         "src/ui/safety-banner.js",
         "src/ui/response-view.js",
         "src/response-approval.js",
-        "src/safety/mock-safety-filter.js",
+        "src/safety/remote-safety-filter.js",
         "src/response-controller.js",
         "src/adapters/gemini-adapter.js",
         "src/content-script.js"
