@@ -18,6 +18,14 @@ const RESULT_SCHEMA = {
   }
 };
 
+// Lets the browser call us from the extension even when it asks first (CORS).
+// The server is public anyway; the rate limit and the OpenAI spending limit protect it.
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type"
+};
+
 // Biggest request we accept, so nobody can send us huge texts.
 const MAX_REQUEST_CHARS = 50000;
 
@@ -25,6 +33,12 @@ export default {
   // Cloudflare calls this function for every request that arrives.
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // The browser's "may I send this?" question before the real request.
+    if (request.method === "OPTIONS" && url.pathname === "/api/filter") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
     if (request.method !== "POST" || url.pathname !== "/api/filter") {
       return new Response("Not found", { status: 404 });
     }
@@ -121,6 +135,6 @@ function errorResult(reason) {
 function reply(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" }
+    headers: { "Content-Type": "application/json", ...CORS_HEADERS }
   });
 }
