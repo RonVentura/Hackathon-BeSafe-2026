@@ -181,7 +181,12 @@ def make_server(port, extension, test_script=None, inject=False):
             for name in [*entry["js"], *entry["css"], "src/adapters/gemini-adapter.js"]:
                 if name.startswith("src/"):
                     assets["/" + name] = (ROOT / name).read_bytes()
-            for fixture in ("tests/startup/banner-startup-check.html", "tests/adapters/gemini-retry-check.html"):
+            fixtures = (
+                "tests/startup/banner-startup-check.html",
+                "tests/adapters/gemini-retry-check.html",
+                "tests/adapters/gemini-share-check.html",
+            )
+            for fixture in fixtures:
                 assets["/" + fixture] = (ROOT / fixture).read_bytes().replace(
                     b'<script src="../../src/localization.js">',
                     f'<script src="{i18n_url}"></script><script src="../../src/localization.js">'.encode("utf-8"),

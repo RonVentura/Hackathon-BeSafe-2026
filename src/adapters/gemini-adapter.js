@@ -564,7 +564,7 @@ function startGeminiAdapter(controller, initialToken) {
             const prior = approvedText.get(reply);
 
             if (!prior || prior.id !== id) {
-                approvedText.set(reply, { id, text });
+                approvedText.set(reply, { id, text, token: currentToken });
                 continue;
             }
 
@@ -587,6 +587,177 @@ function startGeminiAdapter(controller, initialToken) {
         attributes: true,
         attributeFilter: [ID_ATTRIBUTE, APPROVED_ATTRIBUTE]
     });
+
+    const SHARE_HIDDEN_ATTRIBUTE = "data-besafe-gemini-share-hidden";
+    const SHARE_CONTROL_SELECTOR = 'button, [role="button"], [role="menuitem"]';
+    const SHARE_HEADER_SELECTOR =
+        'header, [role="banner"], .buttons-container.share, .conversation-header, ' +
+        '[data-test-id="conversation-header"], [data-test-id="bard-header"]';
+    const SHARE_SIDEBAR_SELECTOR =
+        'bard-sidenav, side-navigation, nav, aside, [role="navigation"]';
+    const SHARE_ROW_SELECTOR =
+        'gem-nav-list-item, [data-test-id="conversation"], [data-testid="conversation"]';
+    const SHARE_MENU_SELECTOR = '[role="menu"], mat-menu-panel, .mat-mdc-menu-panel';
+    const SHARE_TURN_SELECTOR =
+        `.conversation-container, ${RESPONSE_SELECTOR}, ${USER_SELECTOR}, ${RESPONSE_ACTIONS_SELECTOR}`;
+    const SHARE_HISTORY_SELECTOR = "infinite-scroller.chat-history";
+    const HISTORY_PAGE_SIZE = 10;
+    let shareHistory = null;
+    const blockedShares = new Set();
+
+    function getShareMenuTrigger(menu) {
+        if (!menu) return null;
+
+        const expanded = [...document.querySelectorAll('[aria-expanded="true"]')];
+        const menuId = menu.id;
+        const labelledBy = (menu.getAttribute("aria-labelledby") || "").split(/\s+/);
+        const linked = expanded.filter(trigger =>
+            (menuId && trigger.getAttribute("aria-controls") === menuId) ||
+            (trigger.id && labelledBy.includes(trigger.id))
+        );
+
+        return linked.length === 1 ? linked[0] : null;
+    }
+
+    function getSidebarSharePath(source) {
+        const row = source.closest(SHARE_ROW_SELECTOR);
+        const link = source.closest("a[href]");
+        const links = link ? [link] : [...(row?.querySelectorAll("a[href]") || [])];
+        const paths = new Set(links.filter(anchor =>
+            anchor.origin === location.origin && isGeminiChat(anchor.pathname)
+        ).map(anchor => anchor.pathname.replace(/\/$/, "")));
+
+        return paths.size === 1 ? [...paths][0] : null;
+    }
+
+    function getShareTarget(control) {
+        if (control.closest(SHARE_TURN_SELECTOR)) return null;
+
+        const testId = control.getAttribute("data-test-id") || "";
+        const labels = [
+            control.getAttribute("aria-label"), control.getAttribute("mattooltip"),
+            control.getAttribute("title"),
+            control.querySelector(".mat-mdc-menu-item-text")?.textContent || control.textContent
+        ].map(label => (label || "").trim().replace(/\s+/g, " "));
+        const conversationShare =
+            /^share-conversation(?:-|$)/.test(testId) ||
+            labels.some(label => /^(?:share (?:this )?conversation(?: and Gem instructions)?|שיתוף (?:ה)?שיחה|שתף (?:את )?(?:ה)?שיחה)$/i.test(label));
+        const shareLabel = labels.some(label =>
+            /^(?:share(?: and export)?|שיתוף(?: ויי?צוא)?|שתף)$/i.test(label)
+        );
+        const shareButton = control.closest(
+            'share-button, [data-test-id="share-button"], [data-test-id="share-and-export-menu-button"]'
+        );
+        if (!conversationShare && !shareLabel && !shareButton) return null;
+
+        const menu = control.closest(SHARE_MENU_SELECTOR);
+        const trigger = getShareMenuTrigger(menu);
+        const source = trigger || control;
+        if (source.closest(SHARE_TURN_SELECTOR)) return null;
+        if (source.closest(`${SHARE_ROW_SELECTOR}, ${SHARE_SIDEBAR_SELECTOR}`)) {
+            return { path: getSidebarSharePath(source) };
+        }
+        if (source.closest(SHARE_HEADER_SELECTOR)) return { path };
+        if (menu || control.matches('[role="menuitem"]')) {
+            return conversationShare ? { path: null } : null;
+        }
+
+        return shareButton || conversationShare ? { path } : null;
+    }
+
+    function hasCompleteShareHistory(root, turns) {
+        if (!root.matches(SHARE_HISTORY_SELECTOR)) return shareHistory?.path !== path;
+        if (!turns.length) return false;
+
+        // Gemini initially mounts one page and prepends older turns as the user
+        // scrolls. A full page alone cannot establish the start of the chat.
+        const keys = turns.map(turn => turn.id || turn);
+        const loaded = new Set(keys);
+        if (shareHistory?.path !== path) {
+            if (shareHistory?.keys.some(key => loaded.has(key))) return false;
+            shareHistory = { path, first: keys[0], count: keys.length, keys };
+        }
+        if (loaded.size !== keys.length || shareHistory.keys.some(key => !loaded.has(key))) return false;
+        shareHistory.keys = keys;
+
+        const prepended = keys.indexOf(shareHistory.first);
+        return shareHistory.count < HISTORY_PAGE_SIZE ||
+            (prepended > 0 && prepended % HISTORY_PAGE_SIZE !== 0);
+    }
+
+    function isShareApproved() {
+        if (location.pathname !== path || !isGeminiChat(path)) return false;
+
+        // Read the rendered chat independently so sharing does not change the
+        // adapter's conversation selection or its response lifecycle.
+        const roots = [...document.querySelectorAll(ROOT_SELECTOR)].filter(isVisible);
+        const innermost = roots.filter(root =>
+            !roots.some(other => other !== root && root.contains(other))
+        );
+        if (innermost.length !== 1) return false;
+
+        const [root] = innermost;
+        const turns = [...root.querySelectorAll(".conversation-container")];
+        if (!hasCompleteShareHistory(root, turns) || active || getStopButton() ||
+            root.matches('[aria-busy="true"]') ||
+            root.querySelector('.besafe-card, [aria-busy="true"], [data-state="error"]')) return false;
+
+        const replies = [...root.querySelectorAll(RESPONSE_SELECTOR)];
+        return replies.length > 0 && turns.every(turn => turn.querySelector(RESPONSE_SELECTOR)) &&
+            [...root.querySelectorAll("message-content, response-container, .response-content")].every(
+                element => element.closest(RESPONSE_SELECTOR)
+            ) && replies.every(reply => {
+                const id = reply.getAttribute(ID_ATTRIBUTE);
+                const review = approvedText.get(reply);
+                if (!id || reply.getAttribute(APPROVED_ATTRIBUTE) !== "true" ||
+                    review?.id !== id || review.token !== currentToken || !review.text ||
+                    reply.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+
+                const style = getComputedStyle(reply);
+                return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0" &&
+                    review.text === getResponseText(reply);
+            });
+    }
+
+    function isCurrentShareTarget(target) {
+        return target.path !== null &&
+            target.path.replace(/\/$/, "") === location.pathname.replace(/\/$/, "");
+    }
+
+    function syncShareControls() {
+        let approved;
+        const blocked = new Set();
+        for (const control of document.querySelectorAll(SHARE_CONTROL_SELECTOR)) {
+            const target = getShareTarget(control);
+            if (!target) continue;
+            if (isCurrentShareTarget(target) && (approved ??= isShareApproved())) continue;
+
+            blocked.add(control);
+            if (!blockedShares.has(control)) {
+                control.setAttribute(SHARE_HIDDEN_ATTRIBUTE, "");
+                blockedShares.add(control);
+            }
+        }
+        for (const control of blockedShares) {
+            if (!blocked.has(control)) {
+                control.removeAttribute(SHARE_HIDDEN_ATTRIBUTE);
+                blockedShares.delete(control);
+            }
+        }
+    }
+
+    function guardShareActivation(event) {
+        if (!(event.target instanceof Element) ||
+            (event.type === "keydown" && event.key !== "Enter" && event.key !== " ")) return;
+
+        const control = event.target.closest('[role="menuitem"]') ||
+            event.target.closest(SHARE_CONTROL_SELECTOR);
+        const target = control && getShareTarget(control);
+        if (target && (!isCurrentShareTarget(target) || !isShareApproved())) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }
 
     function monitor() {
         handleNavigation();
@@ -711,14 +882,48 @@ function startGeminiAdapter(controller, initialToken) {
         }
     }
 
+    const shareStyle = document.createElement("style");
+    shareStyle.textContent = `[${SHARE_HIDDEN_ATTRIBUTE}] { display: none !important; }`;
+    (document.head || document.documentElement).append(shareStyle);
+    const shareObserver = new MutationObserver(syncShareControls);
+    shareObserver.observe(document, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [
+            ID_ATTRIBUTE, APPROVED_ATTRIBUTE, "aria-busy", "aria-controls", "aria-expanded",
+            "aria-hidden", "aria-label", "aria-labelledby", "class", "data-state", "data-test-id",
+            "hidden", "href", "id", "inert", "mattooltip", "role", "style", "title"
+        ]
+    });
+    const shareEvents = ["click", "auxclick", "keydown", "pointerdown"];
+    for (const type of shareEvents) {
+        document.addEventListener(type, guardShareActivation, true);
+    }
+    syncShareControls();
+
     document.addEventListener("click", handleClick, true);
 
-    const timer = setInterval(monitor, CHECK_INTERVAL);
+    const timer = setInterval(() => {
+        monitor();
+        syncShareControls();
+    }, CHECK_INTERVAL);
 
     function stopAdapter() {
         clearInterval(timer);
         approvalObserver.disconnect();
         document.removeEventListener("click", handleClick, true);
+        shareObserver.disconnect();
+        for (const type of shareEvents) {
+            document.removeEventListener(type, guardShareActivation, true);
+        }
+        for (const control of blockedShares) {
+            control.removeAttribute(SHARE_HIDDEN_ATTRIBUTE);
+        }
+        blockedShares.clear();
+        shareHistory = null;
+        shareStyle.remove();
         active = null;
         temporaryRoot = null;
     }

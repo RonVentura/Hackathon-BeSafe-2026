@@ -60,6 +60,7 @@ def main():
                          for mode, locale in (("success", "en"), ("failure", "he"))]
                 retry_fixture = f"http://127.0.0.1:{server.server_port}/tests/adapters/gemini-retry-check.html"
                 urls += [(f"gemini-retry-{locale}", f"{retry_fixture}?ui={locale}") for locale in ("en", "he")]
+                urls.append(("gemini-share", f"http://127.0.0.1:{server.server_port}/tests/adapters/gemini-share-check.html"))
             try:
                 failed = False
                 for name, url in urls:

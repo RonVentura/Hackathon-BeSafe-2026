@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BeSafe Gemini Share regression</title>
+  <link rel="stylesheet" href="../../src/ui/response-protection.css">
+  <style>
+    chat-window, infinite-scroller, model-response, message-content, input-area-v2 { display: block; }
+    infinite-scroller { min-height: 20px; }
+  </style>
+</head>
+<body>
+  <header>
+    <share-button><button id="top-share"><span>Share</span></button></share-button>
+    <button id="more" aria-expanded="false" aria-controls="top-menu">Conversation options</button>
+  </header>
+  <bard-sidenav>
+    <gem-nav-list-item data-test-id="conversation">
+      <a id="chat-link" href="/u/1/app/first">First chat</a>
+      <button id="row-menu" aria-expanded="true" aria-controls="sidebar-menu">More</button>
+    </gem-nav-list-item>
+  </bard-sidenav>
+  <div id="sidebar-menu" role="menu">
+    <button id="sidebar-share" role="menuitem">
+      <mat-icon aria-hidden="true">share</mat-icon><span class="mat-mdc-menu-item-text">Share conversation</span>
+    </button>
+    <button id="rename" role="menuitem">Rename</button>
+  </div>
+  <main><chat-window><infinite-scroller class="chat-history"></infinite-scroller></chat-window></main>
+  <input-area-v2></input-area-v2>
+  <output id="besafe-test">PENDING</output>
+  <script src="../../src/adapters/gemini-adapter.js"></script>
+  <script>
+    const idAttribute = "data-besafe-response-id";
+    const approvedAttribute = "data-besafe-approved";
+    const topShare = document.querySelector("#top-share");
+    const sidebarShare = document.querySelector("#sidebar-share");
+    const chatLink = document.querySelector("#chat-link");
+    const rowMenu = document.querySelector("#row-menu");
+    const rename = document.querySelector("#rename");
+    const results = [];
+    const nextRender = () => new Promise(resolve => setTimeout(resolve, 0));
+    const hidden = control => getComputedStyle(control).display === "none";
+    let responseId = 0;
+    let tick;
+    let currentThread = document.querySelector("infinite-scroller");
+    let stopAdapter;
+    const responseStarts = [];
+    let changes = 0;
+
+    function expect(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    function makeTurn(content) {
+      const turn = document.createElement("div");
+      turn.className = "conversation-container";
+      turn.id = `turn-${++responseId}`;
+      const prompt = document.createElement("user-query");
+      prompt.textContent = "A test prompt";
+      const reply = document.createElement("model-response");
+      reply.setAttribute(idAttribute, `response-${responseId}`);
+      const message = document.createElement("message-content");
+      message.textContent = content;
+      reply.append(message);
+      turn.append(prompt, reply);
+      return { turn, reply, message };
+    }
+
+    function approve(...replies) {
+      for (const reply of replies) reply.setAttribute(approvedAttribute, "true");
+    }
+
+    function newThread(route, ...turns) {
+      history.replaceState({}, "", route);
+      const thread = document.createElement("infinite-scroller");
+      thread.className = "chat-history";
+      thread.append(...turns);
+      currentThread.replaceWith(thread);
+      currentThread = thread;
+      return thread;
+    }
+
+    function activate(control, type = "click", key = "") {
+      const target = control.querySelector("span") || control;
+      const options = { bubbles: true, cancelable: true };
+      return target.dispatchEvent(type === "keydown"
+        ? new KeyboardEvent(type, { ...options, key })
+        : new MouseEvent(type, options));
+    }
+
+    function assertShare(blocked, message, controls = [topShare, sidebarShare]) {
+      for (const button of controls) {
+        expect(hidden(button) === blocked, `${message}: visibility for ${button.id}`);
+        expect(activate(button) !== blocked, `${message}: click for ${button.id}`);
+        expect(activate(button, "keydown", "Enter") !== blocked, `${message}: Enter for ${button.id}`);
+        expect(activate(button, "keydown", " ") !== blocked, `${message}: Space for ${button.id}`);
+        expect(activate(button, "pointerdown") !== blocked, `${message}: pointer for ${button.id}`);
+        expect(activate(button, "keydown", "Escape"), `${message}: Escape for ${button.id}`);
+      }
+    }
+
+    (async () => {
+      const output = document.querySelector("#besafe-test");
+      try {
+        const first = makeTurn("An approved response");
+        const second = makeTurn("An original response requiring review");
+        const firstRoute = "/u/1/app/first";
+        newThread(firstRoute, first.turn, second.turn);
+
+        for (const control of [topShare, sidebarShare, rename]) {
+          control.addEventListener("click", () => results.push(control.id));
+        }
+        const setInterval = window.setInterval;
+        window.setInterval = callback => { tick = callback; return 0; };
+        stopAdapter = startGeminiAdapter({
+          onConversationChange() { changes++; return Symbol("next chat"); },
+          onResponseStart(...args) { responseStarts.push(args); }
+        }, Symbol("initial chat"));
+        window.setInterval = setInterval;
+
+        approve(first.reply);
+        await nextRender();
+        assertShare(true, "one unapproved original");
+        second.reply.removeAttribute(idAttribute);
+        approve(second.reply);
+        await nextRender();
+        assertShare(true, "approval marker without a response ID");
+
+        second.reply.removeAttribute(approvedAttribute);
+        second.reply.setAttribute(idAttribute, "second");
+        const card = document.createElement("div");
+        second.reply.after(card);
+        for (const status of ["replacement", "blocked", "error"]) {
+          card.className = `besafe-card besafe-card--${status}`;
+          card.textContent = "BeSafe status";
+          await nextRender();
+          assertShare(true, status);
+        }
+        expect(results.length === 0, "Unsafe clicks reached the Gemini handler");
+
+        card.remove();
+        approve(second.reply);
+        await nextRender();
+        assertShare(false, "fully approved chat");
+        expect(results.includes("top-share") && results.includes("sidebar-share"), "Approved clicks missed Gemini");
+
+        const reviewedText = second.message.textContent;
+        second.message.textContent = "Unchecked edit";
+        expect(!activate(topShare) && !activate(sidebarShare), "A text change bypassed Share before observers ran");
+        second.message.textContent = reviewedText;
+
+        second.reply.hidden = true;
+        await nextRender();
+        assertShare(true, "hidden reply with a stale approval marker");
+        second.reply.hidden = false;
+        const stopButton = document.createElement("button");
+        stopButton.setAttribute("aria-label", "Stop response");
+        document.querySelector("input-area-v2").append(stopButton);
+        await nextRender();
+        assertShare(true, "generation before a response is mounted");
+        stopButton.remove();
+
+        chatLink.href = "/u/2/app/first";
+        await nextRender();
+        assertShare(false, "the open chat can still be shared", [topShare]);
+        assertShare(true, "sidebar points to another account", [sidebarShare]);
+        expect(activate(rename), "Rename was blocked");
+        chatLink.href = firstRoute;
+        rowMenu.removeAttribute("aria-controls");
+        await nextRender();
+        assertShare(true, "sidebar overlay has no proven owner", [sidebarShare]);
+        rowMenu.setAttribute("aria-controls", "sidebar-menu");
+
+        const overlay = document.createElement("div");
+        overlay.innerHTML = '<button role="menuitem" id="top-menu-share"><span>שיתוף השיחה</span></button>';
+        overlay.id = "top-menu";
+        overlay.setAttribute("role", "menu");
+        document.body.append(overlay);
+        document.querySelector("#more").setAttribute("aria-expanded", "true");
+        const menuShare = overlay.firstElementChild;
+        await nextRender();
+        assertShare(false, "header menu Share uses the open chat", [menuShare]);
+
+        const nextRoute = "/u/1/app/next";
+        history.replaceState({}, "", nextRoute);
+        expect(!activate(topShare) && !activate(sidebarShare), "Previous approvals reached the new route");
+        expect(changes === 0, "Share changed the adapter's navigation timing");
+        tick();
+        expect(changes === 1, "Existing navigation poll did not run");
+        expect(!activate(topShare), "Old replies authorized Share after the poll");
+
+        const initialPage = Array.from({ length: 10 }, (_, index) => makeTurn(`Loaded response ${index}`));
+        newThread(nextRoute, ...initialPage.map(entry => entry.turn));
+        chatLink.href = nextRoute;
+        approve(...initialPage.map(entry => entry.reply));
+        await nextRender();
+        assertShare(true, "an approved first page cannot prove full history");
+
+        const earlier = [makeTurn("First older response"), makeTurn("Second older response")];
+        currentThread.prepend(...earlier.map(entry => entry.turn));
+        approve(earlier[0].reply);
+        await nextRender();
+        assertShare(true, "earlier response is unapproved");
+        approve(earlier[1].reply);
+        await nextRender();
+        assertShare(false, "all replies approved after the short final history page");
+
+        earlier[0].turn.remove();
+        await nextRender();
+        assertShare(true, "previously observed answer is missing");
+        currentThread.prepend(earlier[0].turn);
+        const orphan = document.createElement("message-content");
+        orphan.textContent = "An original outside the supported model-response wrapper";
+        currentThread.append(orphan);
+        await nextRender();
+        assertShare(true, "untracked response content");
+        orphan.remove();
+        await nextRender();
+        assertShare(false, "approved history is available again");
+
+        const retry = document.createElement("button");
+        retry.setAttribute("data-test-id", "regenerate-button");
+        retry.textContent = "Retry";
+        initialPage[0].reply.append(retry);
+        const originalId = initialPage[0].reply.getAttribute(idAttribute);
+        expect(activate(retry), "Native Retry was intercepted");
+        expect(responseStarts.length === 1 && responseStarts[0][2] === originalId, "Retry target changed");
+        await nextRender();
+        assertShare(true, "Retry revoked approval");
+
+        stopAdapter();
+        expect(!hidden(topShare) && !hidden(sidebarShare) && activate(topShare), "Stopping left Share blocked");
+        output.textContent = "PASS";
+      } catch (error) {
+        stopAdapter?.();
+        output.textContent = `FAIL: ${error.message}`;
+      }
+    })();
+  </script>
+</body>
+</html>
