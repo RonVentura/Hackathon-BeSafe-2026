@@ -1529,7 +1529,7 @@ function withInput(create, extendDocument = () => {}) {
       return event;
     };
     return {
-      env,
+      env, send,
       click: target => send("click", target),
       key: (code, modifiers = { ctrlKey: true, shiftKey: true }) => send("keydown", null, { code, ...modifiers })
     };
@@ -1958,4 +1958,240 @@ test("real controller: a regenerated reply hides its controls until the new vers
   await flushMicrotasks();
   assert.equal(isShown(answer), true);
   assert.equal(isHiddenControl(copy), false);
+});
+
+function addShareControls(env, answer) {
+  const responseShare = el("button", { "data-testid": "share-response-turn-action-button" }, [el("svg")]);
+  const promptShare = el("button", { "data-testid": "share-prompt-link-turn-action-button" });
+  answer.append(responseShare, promptShare);
+  const headerShare = el("button", { "data-testid": "share-chat-button" }, "Share");
+  env.body.append(el("header", {}, [headerShare]));
+  return { responseShare, headerShare, promptShare };
+}
+
+function addShareMenu(env, trigger, item) {
+  trigger.setAttribute("id", "share-menu-trigger");
+  trigger.setAttribute("aria-expanded", "true");
+  const menu = el("div", { role: "menu", "aria-labelledby": "share-menu-trigger" }, [item]);
+  env.body.append(menu);
+  return menu;
+}
+
+function addShareDialog(env) {
+  const copyLink = el("button", { "aria-label": "Copy link" }, [el("svg")]);
+  const createLink = el("button", {}, "Create link");
+  const updateLink = el("button", {}, "Update and copy link");
+  const close = el("button", { "aria-label": "Close" });
+  const dialog = el("div", { role: "dialog" }, [copyLink, createLink, updateLink, close]);
+  env.body.append(dialog);
+  return { dialog, copyLink, createLink, updateLink, close };
+}
+
+for (const [name, { result, shown }] of Object.entries(integrationCopyCases)) {
+  test(`real controller: response, header and sidebar Share after ${name}`, async () => {
+    const { env, send } = withInput(() => integrationSetup(result));
+    const answer = await env.answer("Original answer");
+    const { responseShare, headerShare, promptShare } = addShareControls(env, answer);
+    const trigger = el("button", {
+      "data-conversation-options-trigger": "a", "data-testid": "history-item-0-options"
+    });
+    const sidebarShare = menuItemNamed("שיתוף");
+    env.body.append(trigger);
+    addShareMenu(env, trigger, sidebarShare);
+    await flushMicrotasks();
+
+    for (const control of [responseShare, headerShare, sidebarShare]) {
+      assert.equal(isHiddenControl(control), !shown);
+      for (const [type, properties] of [
+        ["pointerdown", {}], ["click", {}], ["keydown", { key: "Enter" }], ["keydown", { key: " " }]
+      ]) {
+        assert.equal(wasBlocked(send(type, control, properties)), !shown, type);
+      }
+    }
+    assert.equal(isHiddenControl(promptShare), false);
+    assert.equal(send("click", promptShare).defaultPrevented, false);
+  });
+}
+
+test("an approved reply can be shared while a hidden reply blocks whole-conversation sharing", async () => {
+  const approved = assistantTurn("Approved");
+  const hidden = assistantTurn("Original awaiting review");
+  approve(approved);
+  const root = conversationRoot("a", [approved, hidden]);
+  const { env, click } = withInput(() => setup("/c/a", [root]));
+  const { responseShare, headerShare } = addShareControls(env, approved);
+  const options = el("button", { "data-testid": "conversation-options-button" });
+  const headerItem = el("div", { role: "menuitem", "data-testid": "share-chat-menu-item" }, "Share");
+  headerShare.parentElement.append(options);
+  addShareMenu(env, options, headerItem);
+  await flushMicrotasks();
+
+  assert.equal(isHiddenControl(responseShare), false);
+  assert.equal(click(responseShare.querySelector("svg")).defaultPrevented, false);
+  assert.ok(wasBlocked(click(headerShare)));
+  assert.ok(wasBlocked(click(headerItem)));
+  assert.equal(isHiddenControl(headerItem), true);
+
+  const { copyLink, createLink, updateLink } = addShareDialog(env);
+  await flushMicrotasks();
+  for (const control of [copyLink, createLink, updateLink]) {
+    assert.equal(isHiddenControl(control), false);
+    assert.equal(click(control).defaultPrevented, false);
+  }
+
+  approve(hidden, "second");
+  await flushMicrotasks();
+  assert.equal(isHiddenControl(headerShare), false);
+  assert.equal(isHiddenControl(headerItem), false);
+  assert.equal(click(headerItem).defaultPrevented, false);
+});
+
+test("a portaled Share item follows its keyboard-opened turn", async () => {
+  const approved = assistantTurn("Approved");
+  const hidden = assistantTurn("Hidden");
+  approve(approved);
+  const { env, click, send } = withInput(() => setup("/c/a", [conversationRoot("a", [approved, hidden])]));
+  const item = menuItemNamed("Share");
+  click(moreActions(approved));
+  const menu = addShareMenu(env, moreActions(hidden), item);
+  await flushMicrotasks();
+
+  assert.equal(isHiddenControl(item), true);
+  assert.ok(wasBlocked(send("keydown", item, { key: "Enter" })));
+  moreActions(hidden).setAttribute("aria-expanded", "false");
+  moreActions(approved).setAttribute("id", "approved-menu-trigger");
+  moreActions(approved).setAttribute("aria-expanded", "true");
+  menu.setAttribute("aria-labelledby", "approved-menu-trigger");
+  await flushMicrotasks();
+
+  assert.equal(isHiddenControl(item), false);
+  assert.equal(click(item).defaultPrevented, false);
+  menu.setAttribute("aria-labelledby", "unknown-menu-trigger");
+  assert.ok(wasBlocked(click(item)));
+});
+
+test("sidebar sharing uses the selected row and never borrows approval from another chat", async () => {
+  const answer = assistantTurn("Approved");
+  approve(answer);
+  const { env, click } = withInput(() => setup("/c/a", [conversationRoot("a", [answer])]));
+  const trigger = el("button", { "data-testid": "history-item-0-options" });
+  const rowLink = el("a", { href: "/c/another-chat" }, "Another chat");
+  env.body.append(el("nav", { id: "history" }, [el("div", {}, [rowLink, trigger])]));
+  const share = menuItemNamed("Share");
+  const rename = menuItemNamed("Rename");
+  const menu = addShareMenu(env, trigger, share);
+  menu.append(rename);
+  await flushMicrotasks();
+
+  assert.equal(isHiddenControl(share), true);
+  assert.ok(wasBlocked(click(share)));
+  assert.equal(click(rename).defaultPrevented, false);
+
+  rowLink.setAttribute("href", "/c/a");
+  await flushMicrotasks();
+  assert.equal(isHiddenControl(share), false);
+  assert.equal(click(share).defaultPrevented, false);
+  const { copyLink } = addShareDialog(env);
+  await flushMicrotasks();
+  assert.equal(click(copyLink).defaultPrevented, false);
+});
+
+test("an unbound share dialog blocks link actions and leaves dismissal and unrelated links working", async () => {
+  const answer = assistantTurn("Approved");
+  approve(answer);
+  const { env, click, send } = withInput(() => setup("/c/a", [conversationRoot("a", [answer])]));
+  const { copyLink, createLink, updateLink, close } = addShareDialog(env);
+  const unrelated = el("button", { "aria-label": "Copy link", "data-testid": "copy-link-button" });
+  const resource = el("a", { href: "/help" }, "Share");
+  answer.append(resource);
+  env.body.append(unrelated);
+  await flushMicrotasks();
+
+  for (const control of [copyLink, createLink, updateLink]) {
+    assert.equal(isHiddenControl(control), true);
+    assert.ok(wasBlocked(click(control)));
+    assert.ok(wasBlocked(send("keydown", control, { key: "Enter" })));
+    assert.equal(send("keydown", control, { key: "Escape" }).defaultPrevented, false);
+  }
+  for (const control of [close, unrelated, resource]) {
+    assert.equal(isHiddenControl(control), false);
+    assert.equal(click(control).defaultPrevented, false);
+  }
+});
+
+test("Share and an open Copy link are blocked immediately when approved reply text changes", async () => {
+  const answer = assistantTurn("Approved");
+  approve(answer);
+  const { env, click } = withInput(() => setup("/c/a", [conversationRoot("a", [answer])]));
+  const { responseShare, headerShare } = addShareControls(env, answer);
+  assert.equal(click(headerShare).defaultPrevented, false);
+  const { copyLink } = addShareDialog(env);
+  await flushMicrotasks();
+  assert.equal(isHiddenControl(copyLink), false);
+
+  setText(answer, "Unchecked replacement");
+  for (const control of [copyLink, responseShare, headerShare]) {
+    assert.ok(wasBlocked(click(control)), "activation before mutation observers run");
+  }
+  await flushMicrotasks();
+  assert.ok([copyLink, responseShare, headerShare].every(isHiddenControl));
+});
+
+test("an open dialog loses its Share authorization on navigation", async () => {
+  const answer = assistantTurn("Approved in chat A");
+  const next = assistantTurn("Approved in chat B");
+  approve(answer);
+  approve(next, "second");
+  const firstRoot = conversationRoot("a", [answer]);
+  const nextRoot = conversationRoot("b", [next]);
+  hide(nextRoot);
+  const { env, click } = withInput(() => setup("/c/a", [firstRoot, nextRoot]));
+  const { responseShare, headerShare } = addShareControls(env, answer);
+  click(headerShare);
+  const { copyLink } = addShareDialog(env);
+  await flushMicrotasks();
+  assert.equal(click(copyLink).defaultPrevented, false);
+
+  env.location.pathname = "/c/b";
+  assert.ok(wasBlocked(click(headerShare)), "stale root");
+  hide(firstRoot);
+  show(nextRoot);
+  assert.ok(wasBlocked(click(responseShare)), "response belongs to the old root");
+  assert.ok(wasBlocked(click(copyLink)), "dialog belongs to the old root");
+});
+
+test("whole-conversation Share waits for complete history and never ignores unseen turns", async () => {
+  const first = assistantTurn("Approved first");
+  const second = assistantTurn("Approved second");
+  first.setAttribute("data-testid", "conversation-turn-0");
+  second.setAttribute("data-testid", "conversation-turn-1");
+  approve(first, "first");
+  approve(second, "second");
+  const root = conversationRoot("a", [first, second]);
+  const { env, click } = withInput(() => setup("/c/a", [root]));
+  const { responseShare, headerShare } = addShareControls(env, first);
+  assert.equal(click(headerShare).defaultPrevented, false);
+
+  second.remove();
+  assert.ok(wasBlocked(click(headerShare)), "previously seen tail was unloaded");
+  assert.equal(click(responseShare).defaultPrevented, false);
+  root.append(second);
+  const placeholder = el("div", { "data-virtualized-turn": "" });
+  root.append(placeholder);
+  assert.ok(wasBlocked(click(headerShare)), "unloaded turn placeholder");
+  placeholder.remove();
+  first.remove();
+  assert.ok(wasBlocked(click(headerShare)), "missing first turn");
+  root.append(first);
+  const empty = el("section", { "data-testid": "conversation-turn-2" });
+  root.append(empty);
+  assert.ok(wasBlocked(click(headerShare)), "numbered turn with no loaded messages");
+  empty.append(userTurn("Last question"));
+  assert.equal(click(headerShare).defaultPrevented, false);
+  const unwrapped = el("div", { "data-message-author-role": "assistant" }, "Unchecked reply markup");
+  root.append(unwrapped);
+  assert.ok(wasBlocked(click(headerShare)), "untracked assistant content");
+  unwrapped.remove();
+  env.startStreaming();
+  assert.ok(wasBlocked(click(headerShare)), "new stream before its response is mounted");
 });
