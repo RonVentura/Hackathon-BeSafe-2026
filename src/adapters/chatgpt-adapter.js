@@ -903,6 +903,74 @@ function startChatGPTAdapter(controller, initialToken) {
             reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
     }
 
+    // The name of a Read Aloud or Copy control that BeSafe blocks, or null.
+    // Unknown targets fail closed.
+    function getBlockedControlName(control) {
+        const name = isReadAloud(control) ? "Read Aloud"
+            : isCopy(control) ? "Copy"
+                : null;
+
+        if (!name || (name === "Copy" && isUserMessageControl(control))) {
+            return null;
+        }
+
+        const replies = getControlReplies(control);
+
+        return !replies.length || !replies.every(isApproved)
+            ? name
+            : null;
+    }
+
+    // Blocked controls are also hidden. They render outside the reply
+    // and change with approval, menus and navigation, so every relevant
+    // change re-checks them. Clicks stay blocked if hiding fails.
+    const HIDDEN_CONTROL_ATTRIBUTE = "data-besafe-control-hidden";
+
+    function getNativeControls() {
+        return [
+            ...[...document.querySelectorAll("[data-turn-key]")]
+                .flatMap(turn => [...turn.querySelectorAll("button")]),
+            ...document.querySelectorAll('[role="menuitem"]')
+        ];
+    }
+
+    function syncControls() {
+        const blocked = new Set();
+
+        for (const control of getNativeControls()) {
+            if (!getBlockedControlName(control)) continue;
+
+            blocked.add(control);
+
+            if (control.getAttribute(HIDDEN_CONTROL_ATTRIBUTE) === null) {
+                control.setAttribute(HIDDEN_CONTROL_ATTRIBUTE, "");
+            }
+        }
+
+        for (const control of document.querySelectorAll(
+            `[${HIDDEN_CONTROL_ATTRIBUTE}]`
+        )) {
+            if (!blocked.has(control)) {
+                control.removeAttribute(HIDDEN_CONTROL_ATTRIBUTE);
+            }
+        }
+    }
+
+    function installControlStyle() {
+        if (typeof document.createElement !== "function") return null;
+
+        const style = document.createElement("style");
+
+        style.textContent =
+            `[${HIDDEN_CONTROL_ATTRIBUTE}] { display: none !important; }`;
+
+        (document.head || document.documentElement).append(style);
+
+        return style;
+    }
+
+    const controlObserver = new MutationObserver(syncControls);
+
     // One listener for clicks and keys keeps registration simple.
     function handleInput(event) {
         if (event.type === "keydown") {
@@ -926,27 +994,18 @@ function startChatGPTAdapter(controller, initialToken) {
             (button?.closest("[data-turn-key]") ? button : null);
 
         // Read Aloud and Copy controls sit outside the hidden reply, so
-        // hiding the text does not disable them. Unknown targets fail
-        // closed.
-        const name = !control ? null
-            : isReadAloud(control) ? "Read Aloud"
-                : isCopy(control) ? "Copy"
-                    : null;
+        // hiding the text does not disable them.
+        const name = control ? getBlockedControlName(control) : null;
 
-        if (name &&
-            !(name === "Copy" && isUserMessageControl(control))) {
-            const replies = getControlReplies(control);
+        if (name) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
 
-            if (!replies.length || !replies.every(isApproved)) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
+            console.debug(
+                `BeSafe: ${name} blocked for an unapproved reply`
+            );
 
-                console.debug(
-                    `BeSafe: ${name} blocked for an unapproved reply`
-                );
-
-                return;
-            }
+            return;
         }
 
         if (button?.getAttribute("aria-label") === "More actions") {
@@ -1009,6 +1068,7 @@ function startChatGPTAdapter(controller, initialToken) {
     function monitor() {
         handleNavigation();
         trackRoot();
+        syncControls();
 
         const streaming = Boolean(getStopButton());
         const now = Date.now();
@@ -1162,11 +1222,33 @@ function startChatGPTAdapter(controller, initialToken) {
         attributeFilter: [APPROVED_ATTRIBUTE]
     });
 
+    const controlStyle = installControlStyle();
+
+    controlObserver.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: [
+            ID_ATTRIBUTE, APPROVED_ATTRIBUTE,
+            "aria-expanded", "aria-label", "data-testid"
+        ]
+    });
+
+    syncControls();
+
     const timer = setInterval(monitor, CHECK_INTERVAL);
 
     function stopAdapter() {
         clearInterval(timer);
         approvalObserver.disconnect();
+        controlObserver.disconnect();
+        controlStyle?.remove();
+
+        for (const control of document.querySelectorAll(
+            `[${HIDDEN_CONTROL_ATTRIBUTE}]`
+        )) {
+            control.removeAttribute(HIDDEN_CONTROL_ATTRIBUTE);
+        }
 
         document.removeEventListener(
             "keydown", handleInput, true
