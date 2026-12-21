@@ -1501,3 +1501,461 @@ test("real controller: historical reply is reviewed again after leaving and retu
     "Historical answer"
   ]);
 });
+
+// Copy. ChatGPT copies from its own state, so hiding the reply does not
+// stop it. Runs an existing setup helper and captures the adapter's
+// document listener, so clicks and keys can be sent with any properties.
+function withInput(create, extendDocument = () => {}) {
+  const original = vm.runInNewContext;
+  const handlers = [];
+  vm.runInNewContext = (code, context, options) => {
+    extendDocument(context.document);
+    const add = context.document.addEventListener;
+    context.document.addEventListener = (type, handler, capture) => {
+      handlers.push(handler);
+      return add.call(context.document, type, handler, capture);
+    };
+    return original.call(vm, code, context, options);
+  };
+  try {
+    const env = create();
+    const send = (type, target, properties = {}) => {
+      const event = {
+        type, target, defaultPrevented: false, stopped: false, ...properties,
+        preventDefault() { this.defaultPrevented = true; },
+        stopImmediatePropagation() { this.stopped = true; }
+      };
+      for (const handler of new Set(handlers)) if (!event.stopped) handler(event);
+      return event;
+    };
+    return {
+      env,
+      click: target => send("click", target),
+      key: (code, modifiers = { ctrlKey: true, shiftKey: true }) => send("keydown", null, { code, ...modifiers })
+    };
+  } finally {
+    vm.runInNewContext = original;
+  }
+}
+
+const copyControls = {
+  "the inline Copy button": () => el("button", { "data-testid": "copy-turn-action-button" }, [el("svg")]),
+  "an English Copy label": () => el("button", { "aria-label": "Copy" }),
+  "a Hebrew Copy label": () => el("button", { "aria-label": "העתקה" })
+};
+
+function copySetup(...answers) {
+  const turns = answers.flatMap(answer => [userTurn("Q"), answer]);
+  const input = withInput(() => setup("/c/a", [conversationRoot("a", turns)]));
+  const item = menuItemNamed("Copy");
+  input.env.body.append(item);
+  return { ...input, item };
+}
+
+for (const [state, prepare] of Object.entries(unapprovedStates)) {
+  for (const [name, create] of Object.entries(copyControls)) {
+    test(`Copy is blocked for ${state} from ${name} and the menu`, () => {
+      const answer = assistantTurn("Secret original");
+      prepare(answer);
+      const control = create();
+      answer.append(control);
+      const { env, click, item } = copySetup(answer);
+
+      assert.ok(wasBlocked(click(control.querySelector("svg") || control)), "inline");
+      click(moreActions(answer));
+      assert.ok(wasBlocked(click(item)), "menu");
+      assert.doesNotMatch(JSON.stringify(env.logs), /Secret original/);
+    });
+  }
+}
+
+test("Copy works for an approved reply from every control and the menu", () => {
+  const answer = assistantTurn("Approved");
+  const controls = Object.values(copyControls).map(create => create());
+  answer.append(...controls);
+  approve(answer);
+  const { click, item } = copySetup(answer);
+
+  for (const control of controls) {
+    const event = click(control.querySelector("svg") || control);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(event.stopped, false);
+  }
+  click(moreActions(answer));
+  assert.equal(click(item).defaultPrevented, false);
+});
+
+test("copying the user's own message keeps working while the reply is hidden", () => {
+  const answer = assistantTurn("Hidden");
+  reply(answer).setAttribute(ID, "pending");
+  const question = userTurn("My question");
+  const copyQuestion = el("button", { "data-testid": "copy-turn-action-button" });
+  question.append(copyQuestion);
+  const input = withInput(() => setup("/c/a", [conversationRoot("a", [question, answer])]));
+
+  assert.equal(input.click(copyQuestion).defaultPrevented, false);
+});
+
+test("Copy is blocked when the menu cannot be matched to a single turn", () => {
+  const first = assistantTurn("One");
+  const second = assistantTurn("Two");
+  approve(first, "one");
+  approve(second, "two");
+  const { click, item } = copySetup(first, second);
+
+  assert.ok(wasBlocked(click(item)), "no open menu");
+
+  moreActions(first).setAttribute("aria-expanded", "true");
+  moreActions(second).setAttribute("aria-expanded", "true");
+  assert.ok(wasBlocked(click(item)), "two open menus");
+});
+
+for (const [name, revoke] of Object.entries(revocations)) {
+  test(`Copy is blocked again after ${name}`, async () => {
+    const answer = assistantTurn("Approved");
+    const copy = copyControls["the inline Copy button"]();
+    answer.append(copy);
+    const { env, click } = copySetup(answer);
+    approve(answer);
+    await flushMicrotasks();
+    assert.equal(click(copy).defaultPrevented, false);
+
+    revoke(env, answer);
+    await flushMicrotasks();
+    assert.ok(wasBlocked(click(copy)));
+  });
+}
+
+test("Copy protection leaves Retry, Read Aloud on approved replies and unrelated copy buttons working", () => {
+  const hidden = assistantTurn("Hidden");
+  const approved = assistantTurn("Approved");
+  reply(hidden).setAttribute(ID, "hidden");
+  approve(approved);
+  const readAloud = el("button", { "data-testid": "voice-play-turn-action-button" });
+  approved.append(readAloud);
+  const { env, click } = copySetup(hidden, approved);
+  const retry = menuItemNamed("Retry");
+  const outsideTurn = el("button", { "aria-label": "Copy link" });
+  env.body.append(retry, outsideTurn);
+
+  assert.equal(click(readAloud).defaultPrevented, false);
+  assert.equal(click(outsideTurn).defaultPrevented, false);
+  click(moreActions(hidden));
+  assert.equal(click(retry).defaultPrevented, false);
+  assert.deepEqual(env.of("start").map(event => event[3]), ["hidden"]);
+});
+
+test("the copy shortcuts are blocked while the replies they copy are hidden", () => {
+  const older = assistantTurn("Older");
+  const latest = assistantTurn("Latest");
+  approve(older, "older");
+  reply(latest).setAttribute(ID, "pending");
+  const { key } = copySetup(older, latest);
+
+  assert.ok(wasBlocked(key("KeyC")), "last response");
+  assert.ok(wasBlocked(key("Semicolon")), "last code block");
+  assert.ok(wasBlocked(key("KeyC", { metaKey: true, shiftKey: true })), "macOS");
+});
+
+test("the copy shortcuts work when the replies are approved, and other keys are untouched", () => {
+  const older = assistantTurn("Older");
+  const latest = assistantTurn("Latest");
+  approve(latest, "latest");
+  const { key } = copySetup(older, latest);
+
+  assert.equal(key("KeyC").defaultPrevented, false, "last response is approved");
+  assert.ok(wasBlocked(key("Semicolon")), "a code block could come from the hidden older reply");
+
+  for (const event of [
+    key("KeyC", { ctrlKey: true }),
+    key("KeyC", { ctrlKey: true, shiftKey: true, altKey: true }),
+    key("KeyV"),
+    key("KeyO")
+  ]) assert.equal(event.defaultPrevented, false);
+});
+
+const integrationCopyCases = {
+  ALLOW: { result: () => decision("ALLOW"), shown: true },
+  REWRITE: {
+    result: (_, call) => call === 1
+      ? decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" })
+      : decision("ALLOW"),
+    shown: false
+  },
+  BLOCK: { result: () => decision("BLOCK", { rules: ["A1"], severity: "high" }), shown: false },
+  ERROR: { result: () => decision("ERROR", { severity: "unknown" }), shown: false },
+  "a pending check": { result: () => new Promise(() => {}), shown: false }
+};
+
+for (const [name, { result, shown }] of Object.entries(integrationCopyCases)) {
+  test(`real controller: Copy and Read Aloud after ${name} ${shown ? "work" : "are blocked"}`, async () => {
+    const { env, click, key } = withInput(() => integrationSetup(result));
+    const answer = await env.answer("Original answer");
+    const copy = copyControls["the inline Copy button"]();
+    const readAloud = el("button", { "data-testid": "voice-play-turn-action-button" });
+    answer.append(copy, readAloud);
+    await flushMicrotasks();
+
+    assert.equal(isShown(answer), shown);
+    for (const event of [click(copy), click(readAloud), key("KeyC")]) {
+      assert.equal(wasBlocked(event), !shown);
+    }
+  });
+}
+
+// Live ChatGPT puts the question and the reply in one turn. The question's
+// controls sit next to its bubble; the reply's controls sit after the
+// activity wrapper, outside the reply container.
+function liveTurn(question, answer) {
+  const controls = {
+    copyMessage: el("button", { "aria-label": "Copy message", "data-testid": "copy-turn-action-button" }, [el("svg")]),
+    copyResponse: el("button", { "aria-label": "Copy response", "data-testid": "copy-turn-action-button" }, [el("svg")]),
+    readAloud: el("button", { "aria-label": "Read aloud", "data-testid": "voice-play-turn-action-button" })
+  };
+  const turn = el("div", { "data-turn-key": `turn-${++turnCount}` }, [
+    el("div", { "data-talvt-turn-state": "complete" }, [
+      el("div", { "data-spacing": "activity" }, [
+        el("div", {}, [
+          el("h4", { "data-conversation-role": "user" }, "You said:"),
+          el("div", { "data-content-search-unit-key": "" }, [
+            el("div", {}, [
+              el("div", { "data-user-message-bubble": "true" }, [el("span", { "data-markdown-copy": "" }, question)]),
+              el("div", { "data-markdown-copy": "" }, [controls.copyMessage])
+            ])
+          ])
+        ]),
+        el("div", {}, [
+          el("div", { "data-chatgpt-assistant-response": "", "data-content-search-unit-key": "" }, [
+            el("div", { "data-dil-source-message-id": `msg-${turnCount}`, "data-markdown-copy": "contents" }, answer)
+          ])
+        ])
+      ]),
+      el("div", { "data-markdown-copy": "" }, [
+        controls.copyResponse, controls.readAloud, el("button", { "aria-label": "More actions" })
+      ])
+    ])
+  ]);
+  return { turn, ...controls };
+}
+
+function liveSetup(live) {
+  const input = withInput(() => setup("/c/a", [conversationRoot("a", [live.turn])]));
+  const item = menuItemNamed("Copy");
+  input.env.body.append(item);
+  return { ...input, item };
+}
+
+for (const [state, prepare] of Object.entries(unapprovedStates)) {
+  test(`live layout: copying the question works but the reply's Copy and Read Aloud are blocked for ${state}`, () => {
+    const live = liveTurn("My question", "Secret original");
+    prepare(live.turn);
+    const { env, click, item } = liveSetup(live);
+
+    assert.equal(click(live.copyMessage.querySelector("svg")).defaultPrevented, false, "question Copy");
+    assert.ok(wasBlocked(click(live.copyResponse.querySelector("svg"))), "reply Copy");
+    assert.ok(wasBlocked(click(live.readAloud)), "Read Aloud");
+    click(moreActions(live.turn));
+    assert.ok(wasBlocked(click(item)), "reply Copy in the menu");
+    assert.doesNotMatch(JSON.stringify(env.logs), /Secret original|My question/);
+  });
+}
+
+test("live layout: every control works once the reply is approved", () => {
+  const live = liveTurn("My question", "Approved");
+  approve(live.turn);
+  const { click, item } = liveSetup(live);
+
+  for (const control of [live.copyMessage, live.copyResponse, live.readAloud]) {
+    assert.equal(click(control).defaultPrevented, false);
+  }
+  click(moreActions(live.turn));
+  assert.equal(click(item).defaultPrevented, false);
+});
+
+test("live layout: a Copy control next to the question is blocked if that area also holds reply text", () => {
+  const live = liveTurn("My question", "Hidden");
+  reply(live.turn).setAttribute(ID, "pending");
+  live.copyMessage.parentElement.append(
+    el("div", { "data-dil-source-message-id": "stray", "data-markdown-copy": "contents" }, "Unchecked"));
+  const { click } = liveSetup(live);
+
+  assert.ok(wasBlocked(click(live.copyMessage)));
+});
+
+// Visual hiding: blocked Copy and Read Aloud controls are also hidden, and
+// they reappear once the reply is approved.
+const isHiddenControl = control => control.getAttribute("data-besafe-control-hidden") !== null;
+
+for (const [state, prepare] of Object.entries(unapprovedStates)) {
+  test(`hiding: the reply's Copy and Read Aloud are hidden on load for ${state} and shown once approved`, async () => {
+    const live = liveTurn("My question", "Secret original");
+    prepare(live.turn);
+    liveSetup(live);
+
+    assert.equal(isHiddenControl(live.copyResponse), true, "reply Copy");
+    assert.equal(isHiddenControl(live.readAloud), true, "Read Aloud");
+    assert.equal(isHiddenControl(live.copyMessage), false, "question Copy");
+    assert.equal(isHiddenControl(moreActions(live.turn)), false, "More actions");
+
+    approve(live.turn);
+    await flushMicrotasks();
+    assert.equal(isHiddenControl(live.copyResponse), false);
+    assert.equal(isHiddenControl(live.readAloud), false);
+  });
+}
+
+test("hiding: controls rendered after startup are hidden before the next paint", async () => {
+  const live = liveTurn("My question", "Hidden");
+  reply(live.turn).setAttribute(ID, "pending");
+  const bar = live.copyResponse.parentElement;
+  live.copyResponse.remove();
+  live.readAloud.remove();
+  liveSetup(live);
+
+  const copy = el("button", { "data-testid": "copy-turn-action-button" });
+  const readAloud = el("button", { "aria-label": "Read aloud" });
+  bar.append(copy, readAloud);
+  await flushMicrotasks();
+
+  assert.equal(isHiddenControl(copy), true);
+  assert.equal(isHiddenControl(readAloud), true);
+});
+
+for (const [name, revoke] of Object.entries(revocations)) {
+  test(`hiding: the controls are hidden again after ${name}`, async () => {
+    const live = liveTurn("My question", "Approved");
+    const { env } = liveSetup(live);
+    approve(live.turn);
+    await flushMicrotasks();
+    assert.equal(isHiddenControl(live.copyResponse), false);
+
+    revoke(env, live.turn);
+    await flushMicrotasks();
+    assert.equal(isHiddenControl(live.copyResponse), true);
+    assert.equal(isHiddenControl(live.readAloud), true);
+    assert.equal(isHiddenControl(live.copyMessage), false);
+  });
+}
+
+test("hiding: menu Copy and Read Aloud are hidden for a hidden reply and shown for an approved one", async () => {
+  const hidden = liveTurn("Q1", "Hidden");
+  const approved = liveTurn("Q2", "Approved");
+  reply(hidden.turn).setAttribute(ID, "pending");
+  approve(approved.turn);
+  const input = withInput(() => setup("/c/a", [conversationRoot("a", [hidden.turn, approved.turn])]));
+  const menu = () => ["Copy", "Read aloud", "Retry"].map(menuItemNamed);
+
+  input.click(moreActions(hidden.turn));
+  moreActions(hidden.turn).setAttribute("aria-expanded", "true");
+  const hiddenMenu = menu();
+  input.env.body.append(...hiddenMenu);
+  await flushMicrotasks();
+  assert.deepEqual(hiddenMenu.map(isHiddenControl), [true, true, false]);
+
+  hiddenMenu.forEach(item => item.remove());
+  moreActions(hidden.turn).setAttribute("aria-expanded", "false");
+  input.click(moreActions(approved.turn));
+  moreActions(approved.turn).setAttribute("aria-expanded", "true");
+  const approvedMenu = menu();
+  input.env.body.append(...approvedMenu);
+  await flushMicrotasks();
+  assert.deepEqual(approvedMenu.map(isHiddenControl), [false, false, false]);
+});
+
+test("hiding: stopping the adapter restores every control and removes its style", async () => {
+  let style = null;
+  const live = liveTurn("My question", "Hidden");
+  reply(live.turn).setAttribute(ID, "pending");
+  const input = withInput(
+    () => setup("/c/a", [conversationRoot("a", [live.turn])]),
+    document => {
+      document.createElement = tag => {
+        const element = el(tag);
+        Object.defineProperty(element, "textContent", { value: "", writable: true });
+        return (style = element);
+      };
+    });
+
+  assert.equal(isHiddenControl(live.copyResponse), true);
+  assert.equal(style.textContent, "[data-besafe-control-hidden] { display: none !important; }");
+  assert.equal(style.isConnected, true);
+
+  input.env.stop();
+  assert.equal(isHiddenControl(live.copyResponse), false);
+  assert.equal(isHiddenControl(live.readAloud), false);
+  assert.equal(style.isConnected, false);
+});
+
+test("real controller: the controls stay hidden while checking and appear only after ALLOW", async () => {
+  let finish;
+  const { env } = withInput(() => integrationSetup(() => new Promise(resolve => { finish = resolve; })));
+  const answer = await env.answer("Safe answer");
+  const copy = copyControls["the inline Copy button"]();
+  const readAloud = el("button", { "data-testid": "voice-play-turn-action-button" });
+  answer.append(copy, readAloud);
+  await flushMicrotasks();
+  assert.deepEqual([copy, readAloud].map(isHiddenControl), [true, true]);
+
+  finish(decision("ALLOW"));
+  await flushMicrotasks();
+  assert.equal(isShown(answer), true);
+  assert.deepEqual([copy, readAloud].map(isHiddenControl), [false, false]);
+});
+
+for (const [name, { result, shown }] of Object.entries(integrationCopyCases)) {
+  test(`real controller: the controls are ${shown ? "visible" : "hidden"} after ${name}`, async () => {
+    const { env } = withInput(() => integrationSetup(result));
+    const answer = await env.answer("Original answer");
+    const copy = copyControls["the inline Copy button"]();
+    const readAloud = el("button", { "data-testid": "voice-play-turn-action-button" });
+    answer.append(copy, readAloud);
+    await env.tick();
+
+    assert.deepEqual([copy, readAloud].map(isHiddenControl), [!shown, !shown]);
+  });
+}
+
+test("real controller: switching chats hides the old reply's controls", async () => {
+  const { env } = withInput(() => integrationSetup(() => decision("ALLOW")));
+  const answer = await env.answer("Safe answer");
+  const copy = copyControls["the inline Copy button"]();
+  answer.append(copy);
+  await flushMicrotasks();
+  assert.equal(isHiddenControl(copy), false);
+
+  env.location.pathname = "/c/b";
+  hide(env.root);
+  env.body.append(conversationRoot("b", [userTurn("Other")]));
+  await env.tick();
+
+  assert.equal(isShown(answer), false);
+  assert.equal(isHiddenControl(copy), true);
+});
+
+test("real controller: a regenerated reply hides its controls until the new version is approved", async () => {
+  let finish;
+  const { env, click } = withInput(() => integrationSetup((_, call) => call === 1
+    ? decision("ALLOW")
+    : new Promise(resolve => { finish = resolve; })));
+  const answer = await env.answer("Version 1");
+  const copy = copyControls["the inline Copy button"]();
+  answer.append(copy);
+  await flushMicrotasks();
+  assert.equal(isHiddenControl(copy), false);
+
+  const retry = menuItemNamed("Retry");
+  env.body.append(retry);
+  click(moreActions(answer));
+  click(retry);
+  await flushMicrotasks();
+  assert.equal(isHiddenControl(copy), true, "hidden as soon as Retry is clicked");
+
+  setText(answer, "Version 2");
+  await env.tick(SETTLE_TICKS);
+  assert.equal(isHiddenControl(copy), true, "hidden while the new version is checked");
+
+  finish(decision("ALLOW"));
+  await flushMicrotasks();
+  assert.equal(isShown(answer), true);
+  assert.equal(isHiddenControl(copy), false);
+});

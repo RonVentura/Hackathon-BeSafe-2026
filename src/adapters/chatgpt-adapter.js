@@ -808,6 +808,74 @@ function startChatGPTAdapter(controller, initialToken) {
         );
     }
 
+    // ChatGPT copies from its own state, not from the hidden DOM, so
+    // hiding the reply does not stop Copy. The test ID does not depend
+    // on the interface language; labels are a fallback.
+    function isCopy(control) {
+        return /copy-turn-action/i.test(
+            control.getAttribute("data-testid") || ""
+        ) || [
+            control.getAttribute("aria-label"),
+            control.textContent
+        ].some(value =>
+            /^(copy|העתק|העתקה)(\s|$)/i.test((value || "").trim())
+        );
+    }
+
+    // Copying the user's own message exposes no reply. One turn holds
+    // both the question and the reply, so look at the closest element
+    // around the control that contains a user message. Its controls sit
+    // next to the bubble; the reply's controls sit outside the question.
+    // If that element also holds reply content, fail closed.
+    function isUserMessageControl(control) {
+        const turn = control.closest("[data-turn-key]");
+
+        for (let node = control.parentElement;
+            node && turn?.contains(node);
+            node = node.parentElement) {
+
+            if (node.querySelector(USER_SELECTOR)) {
+                return !node.querySelector(
+                    `${REPLY_SELECTOR}, ${ASSISTANT_SELECTOR}`
+                );
+            }
+        }
+
+        return false;
+    }
+
+    // Native shortcuts copy the last response (Ctrl+Shift+C) or the last
+    // code block (Ctrl+Shift+;). key codes do not depend on the layout.
+    function getShortcutReplies(event) {
+        if (!(event.ctrlKey || event.metaKey) ||
+            !event.shiftKey || event.altKey) {
+            return null;
+        }
+
+        const root = getConversationRoot();
+        const replies = root
+            ? getReplies(root)
+            : [...document.querySelectorAll(REPLY_SELECTOR)];
+
+        if (event.code === "KeyC") return replies.slice(-1);
+        if (event.code === "Semicolon") return replies;
+
+        return null;
+    }
+
+    function handleKeydown(event) {
+        const replies = getShortcutReplies(event);
+
+        if (replies && !replies.every(isApproved)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            console.debug(
+                "BeSafe: Copy shortcut blocked for an unapproved reply"
+            );
+        }
+    }
+
     function getControlReplies(control) {
         let turn = control.closest("[data-turn-key]");
 
@@ -835,6 +903,84 @@ function startChatGPTAdapter(controller, initialToken) {
             reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
     }
 
+    // The name of a Read Aloud or Copy control that BeSafe blocks, or null.
+    // Unknown targets fail closed.
+    function getBlockedControlName(control) {
+        const name = isReadAloud(control) ? "Read Aloud"
+            : isCopy(control) ? "Copy"
+                : null;
+
+        if (!name || (name === "Copy" && isUserMessageControl(control))) {
+            return null;
+        }
+
+        const replies = getControlReplies(control);
+
+        return !replies.length || !replies.every(isApproved)
+            ? name
+            : null;
+    }
+
+    // Blocked controls are also hidden. They render outside the reply
+    // and change with approval, menus and navigation, so every relevant
+    // change re-checks them. Clicks stay blocked if hiding fails.
+    const HIDDEN_CONTROL_ATTRIBUTE = "data-besafe-control-hidden";
+
+    function getNativeControls() {
+        return [
+            ...[...document.querySelectorAll("[data-turn-key]")]
+                .flatMap(turn => [...turn.querySelectorAll("button")]),
+            ...document.querySelectorAll('[role="menuitem"]')
+        ];
+    }
+
+    function syncControls() {
+        const blocked = new Set();
+
+        for (const control of getNativeControls()) {
+            if (!getBlockedControlName(control)) continue;
+
+            blocked.add(control);
+
+            if (control.getAttribute(HIDDEN_CONTROL_ATTRIBUTE) === null) {
+                control.setAttribute(HIDDEN_CONTROL_ATTRIBUTE, "");
+            }
+        }
+
+        for (const control of document.querySelectorAll(
+            `[${HIDDEN_CONTROL_ATTRIBUTE}]`
+        )) {
+            if (!blocked.has(control)) {
+                control.removeAttribute(HIDDEN_CONTROL_ATTRIBUTE);
+            }
+        }
+    }
+
+    function installControlStyle() {
+        if (typeof document.createElement !== "function") return null;
+
+        const style = document.createElement("style");
+
+        style.textContent =
+            `[${HIDDEN_CONTROL_ATTRIBUTE}] { display: none !important; }`;
+
+        (document.head || document.documentElement).append(style);
+
+        return style;
+    }
+
+    const controlObserver = new MutationObserver(syncControls);
+
+    // One listener for clicks and keys keeps registration simple.
+    function handleInput(event) {
+        if (event.type === "keydown") {
+            handleKeydown(event);
+            return;
+        }
+
+        handleClick(event);
+    }
+
     function handleClick(event) {
         handleNavigation();
 
@@ -847,19 +993,19 @@ function startChatGPTAdapter(controller, initialToken) {
         const control = menuItem ||
             (button?.closest("[data-turn-key]") ? button : null);
 
-        if (control && isReadAloud(control)) {
-            const replies = getControlReplies(control);
+        // Read Aloud and Copy controls sit outside the hidden reply, so
+        // hiding the text does not disable them.
+        const name = control ? getBlockedControlName(control) : null;
 
-            if (!replies.length || !replies.every(isApproved)) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
+        if (name) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
 
-                console.debug(
-                    "BeSafe: Read Aloud blocked for an unapproved reply"
-                );
+            console.debug(
+                `BeSafe: ${name} blocked for an unapproved reply`
+            );
 
-                return;
-            }
+            return;
         }
 
         if (button?.getAttribute("aria-label") === "More actions") {
@@ -922,6 +1068,7 @@ function startChatGPTAdapter(controller, initialToken) {
     function monitor() {
         handleNavigation();
         trackRoot();
+        syncControls();
 
         const streaming = Boolean(getStopButton());
         const now = Date.now();
@@ -1064,7 +1211,8 @@ function startChatGPTAdapter(controller, initialToken) {
     trackRoot();
     refreshBaseline();
 
-    document.addEventListener("click", handleClick, true);
+    document.addEventListener("keydown", handleInput, true);
+    document.addEventListener("click", handleInput, true);
 
     approvalObserver.observe(document.body, {
         subtree: true,
@@ -1074,14 +1222,40 @@ function startChatGPTAdapter(controller, initialToken) {
         attributeFilter: [APPROVED_ATTRIBUTE]
     });
 
+    const controlStyle = installControlStyle();
+
+    controlObserver.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: [
+            ID_ATTRIBUTE, APPROVED_ATTRIBUTE,
+            "aria-expanded", "aria-label", "data-testid"
+        ]
+    });
+
+    syncControls();
+
     const timer = setInterval(monitor, CHECK_INTERVAL);
 
     function stopAdapter() {
         clearInterval(timer);
         approvalObserver.disconnect();
+        controlObserver.disconnect();
+        controlStyle?.remove();
+
+        for (const control of document.querySelectorAll(
+            `[${HIDDEN_CONTROL_ATTRIBUTE}]`
+        )) {
+            control.removeAttribute(HIDDEN_CONTROL_ATTRIBUTE);
+        }
 
         document.removeEventListener(
-            "click", handleClick, true
+            "keydown", handleInput, true
+        );
+
+        document.removeEventListener(
+            "click", handleInput, true
         );
 
         active = null;
