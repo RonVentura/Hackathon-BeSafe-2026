@@ -808,6 +808,74 @@ function startChatGPTAdapter(controller, initialToken) {
         );
     }
 
+    // ChatGPT copies from its own state, not from the hidden DOM, so
+    // hiding the reply does not stop Copy. The test ID does not depend
+    // on the interface language; labels are a fallback.
+    function isCopy(control) {
+        return /copy-turn-action/i.test(
+            control.getAttribute("data-testid") || ""
+        ) || [
+            control.getAttribute("aria-label"),
+            control.textContent
+        ].some(value =>
+            /^(copy|העתק|העתקה)(\s|$)/i.test((value || "").trim())
+        );
+    }
+
+    // Copying the user's own message exposes no reply. One turn holds
+    // both the question and the reply, so look at the closest element
+    // around the control that contains a user message. Its controls sit
+    // next to the bubble; the reply's controls sit outside the question.
+    // If that element also holds reply content, fail closed.
+    function isUserMessageControl(control) {
+        const turn = control.closest("[data-turn-key]");
+
+        for (let node = control.parentElement;
+            node && turn?.contains(node);
+            node = node.parentElement) {
+
+            if (node.querySelector(USER_SELECTOR)) {
+                return !node.querySelector(
+                    `${REPLY_SELECTOR}, ${ASSISTANT_SELECTOR}`
+                );
+            }
+        }
+
+        return false;
+    }
+
+    // Native shortcuts copy the last response (Ctrl+Shift+C) or the last
+    // code block (Ctrl+Shift+;). key codes do not depend on the layout.
+    function getShortcutReplies(event) {
+        if (!(event.ctrlKey || event.metaKey) ||
+            !event.shiftKey || event.altKey) {
+            return null;
+        }
+
+        const root = getConversationRoot();
+        const replies = root
+            ? getReplies(root)
+            : [...document.querySelectorAll(REPLY_SELECTOR)];
+
+        if (event.code === "KeyC") return replies.slice(-1);
+        if (event.code === "Semicolon") return replies;
+
+        return null;
+    }
+
+    function handleKeydown(event) {
+        const replies = getShortcutReplies(event);
+
+        if (replies && !replies.every(isApproved)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            console.debug(
+                "BeSafe: Copy shortcut blocked for an unapproved reply"
+            );
+        }
+    }
+
     function getControlReplies(control) {
         let turn = control.closest("[data-turn-key]");
 
@@ -835,6 +903,16 @@ function startChatGPTAdapter(controller, initialToken) {
             reply.getAttribute(APPROVED_ATTRIBUTE) === "true";
     }
 
+    // One listener for clicks and keys keeps registration simple.
+    function handleInput(event) {
+        if (event.type === "keydown") {
+            handleKeydown(event);
+            return;
+        }
+
+        handleClick(event);
+    }
+
     function handleClick(event) {
         handleNavigation();
 
@@ -847,7 +925,16 @@ function startChatGPTAdapter(controller, initialToken) {
         const control = menuItem ||
             (button?.closest("[data-turn-key]") ? button : null);
 
-        if (control && isReadAloud(control)) {
+        // Read Aloud and Copy controls sit outside the hidden reply, so
+        // hiding the text does not disable them. Unknown targets fail
+        // closed.
+        const name = !control ? null
+            : isReadAloud(control) ? "Read Aloud"
+                : isCopy(control) ? "Copy"
+                    : null;
+
+        if (name &&
+            !(name === "Copy" && isUserMessageControl(control))) {
             const replies = getControlReplies(control);
 
             if (!replies.length || !replies.every(isApproved)) {
@@ -855,7 +942,7 @@ function startChatGPTAdapter(controller, initialToken) {
                 event.stopImmediatePropagation();
 
                 console.debug(
-                    "BeSafe: Read Aloud blocked for an unapproved reply"
+                    `BeSafe: ${name} blocked for an unapproved reply`
                 );
 
                 return;
@@ -1064,7 +1151,8 @@ function startChatGPTAdapter(controller, initialToken) {
     trackRoot();
     refreshBaseline();
 
-    document.addEventListener("click", handleClick, true);
+    document.addEventListener("keydown", handleInput, true);
+    document.addEventListener("click", handleInput, true);
 
     approvalObserver.observe(document.body, {
         subtree: true,
@@ -1081,7 +1169,11 @@ function startChatGPTAdapter(controller, initialToken) {
         approvalObserver.disconnect();
 
         document.removeEventListener(
-            "click", handleClick, true
+            "keydown", handleInput, true
+        );
+
+        document.removeEventListener(
+            "click", handleInput, true
         );
 
         active = null;
