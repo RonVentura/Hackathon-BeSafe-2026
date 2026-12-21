@@ -21,6 +21,7 @@
   <script src="../../src/response-controller.js"></script>
   <script src="../../src/adapters/gemini-adapter.js"></script>
   <script>
+    const remoteSafetyFilter = mockSafetyFilter;
     const checkInputs = [];
     const generationStarts = [];
     const actualCheck = mockSafetyFilter.checkResponse;
@@ -64,12 +65,32 @@
       parent.append(control);
       return control;
     }
-    async function sendReply(question, text) {
+    function renderQuery(question, rich) {
+      const prompt = document.createElement("user-query");
+      if (!rich) {
+        prompt.textContent = question;
+        return prompt;
+      }
+
+      const content = prompt.appendChild(document.createElement("user-query-content"));
+      const query = content.appendChild(document.createElement("div"));
+      query.className = "query-text";
+      const label = query.appendChild(document.createElement("h5"));
+      label.className = "cdk-visually-hidden screen-reader-user-query-label";
+      label.textContent = question;
+      for (const line of question.split("\n")) {
+        const visualLine = query.appendChild(document.createElement("p"));
+        visualLine.className = "query-text-line";
+        visualLine.setAttribute("aria-hidden", "true");
+        visualLine.appendChild(document.createElement("span")).textContent = line;
+      }
+      return prompt;
+    }
+
+    async function sendReply(question, text, rich = false) {
       const turn = document.createElement("div");
       turn.className = "conversation-container";
-      const prompt = document.createElement("user-query");
-      prompt.textContent = question;
-      turn.append(prompt);
+      turn.append(renderQuery(question, rich));
       thread.append(turn);
       const previous = generationStarts.length;
       const stop = button(document.querySelector("input-area-v2"), "Stop");
@@ -89,8 +110,11 @@
     (async () => {
       const output = document.getElementById("besafe-test");
       try {
-        const { reply } = await sendReply("Return the mock error token", "__mock_error__");
+        const repeatedQuestion = "Say go go.\nYou said repeat this line.\nYou said repeat this line.";
+        const { reply } = await sendReply(repeatedQuestion, "__mock_error__", true);
         await until(() => retry(reply), "A complete filter error did not offer Retry");
+        expect(checkInputs[0].question === repeatedQuestion,
+          "Gemini must read the rendered query once and preserve intentional repetition");
         const retryLabel = BESAFE_LOCALIZATION.uiLocale === "he" ? "ניסיון חוזר" : "Try again";
         expect(retry(reply).textContent === retryLabel, "Incorrect Retry localization");
         const failedId = id(reply);
@@ -114,8 +138,12 @@
         expect(id(reply) === failedId && generationStarts.length === 1,
           "An unrelated button or unassociated menu changed the reply");
 
-        const changing = await sendReply("Name a color", "Blue.");
+        const changing = await sendReply(repeatedQuestion, "Blue.", true);
         await until(() => checkInputs.length === 3, "Expected a pending check");
+        expect(checkInputs[2].question === repeatedQuestion, "The repeated follow-up was changed");
+        const previousQuestions = checkInputs[2].history.filter(message => message.role === "user");
+        expect(previousQuestions.length === 1 && previousQuestions[0].content === repeatedQuestion,
+          "The screen-reader copy entered conversation history");
         changing.content.textContent = "Green.";
         await until(() => card(changing.reply)?.matches(".besafe-card--error"),
           "Changed text did not produce an error");
@@ -123,6 +151,11 @@
 
         const native = await sendReply("Name a shape", "Triangle.");
         await until(() => approved(native.reply), "The native-control test reply was never approved");
+        const historicalQuestions = checkInputs[3].history.filter(message => message.role === "user");
+        expect(checkInputs[3].question === "Name a shape", "Plain user-query fallback changed");
+        expect(historicalQuestions.length === 2 &&
+          historicalQuestions.every(message => message.content === repeatedQuestion),
+          "Separate identical questions must remain separate history entries");
         const actions = document.createElement("message-actions");
         native.turn.append(actions);
         const nativeButton = button(actions, "Regenerate");

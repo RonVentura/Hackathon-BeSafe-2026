@@ -167,11 +167,16 @@ function startGeminiAdapter(controller, initialToken) {
     }
 
     function getUserText(element) {
-        const content = element.querySelector(
-            ".query-text, user-query-content"
-        );
+        const content = element.querySelector(".query-text") ||
+            element.querySelector("user-query-content") || element;
 
-        return cleanText(content || element);
+        // Gemini also puts a clipped screen-reader copy inside the query text.
+        const lines = Array.from(content.querySelectorAll(".query-text-line"));
+        if (lines.length) {
+            return lines.map(line => line.textContent).join("\n").trim();
+        }
+
+        return cleanText(content);
     }
 
     function getResponseText(reply) {
