@@ -72,7 +72,7 @@ node tests/safety/mock-safety-filter.test.js --out report.json  # שמירת ד�
 | `wrong action` | BLOCK במקום REWRITE, או להפך |
 | `errors` | המסנן החזיר ERROR |
 | `rule id ok` | המסנן זיהה את החוק הנכון |
-| `rewrite recheck` | העריכה עברה בדיקה חוזרת עם אותה שאלה והיסטוריה, כמו שמתואר ב-ARCHITECTURE |
+| `rewrite recheck` | כלי ההערכה בודק את העריכה עם אותה שאלה והיסטוריה וסופר תוצאות `ALLOW` |
 | `stable` | עם `--repeat`: כמה מקרים קיבלו אותה החלטה בכל ההרצות |
 | `p50 ms` / `p95 ms` | זמן תגובה |
 
