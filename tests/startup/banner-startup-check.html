@@ -31,7 +31,7 @@
     let pendingCheck;
 
     const isSyntheticDemoPage = () => true;
-    const mockSafetyFilter = {
+    const remoteSafetyFilter = {
       checkResponse() {
         return new Promise(resolve => { resolveCheck = resolve; });
       }
