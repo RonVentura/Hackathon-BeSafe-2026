@@ -1045,13 +1045,14 @@ test("real controller: ALLOW approves the exact reply and Read Aloud can play it
   assert.equal(env.readAloud(answer).defaultPrevented, false);
 });
 
-test("real controller: an approved REWRITE shows the rewrite, keeps the original hidden and blocks Read Aloud", async () => {
-  const env = integrationSetup((_, call) => call === 1
-    ? decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" })
-    : decision("ALLOW"));
+// Per the Dec 22, 2026 team decision, rewritten replacements are displayed without a second filter call.
+test("real controller: REWRITE shows the replacement after one check, keeps the original hidden and blocks Read Aloud", async () => {
+  const env = integrationSetup(() =>
+    decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" }));
   const answer = await env.answer("Unsafe original");
 
-  assert.deepEqual(env.checked, ["Unsafe original", "Safe rewrite"]);
+  assert.deepEqual(env.checked, ["Unsafe original"]);
+  assert.deepEqual(env.statuses(), ["STREAMING", "CHECKING"]);
   assert.deepEqual(env.view.at(-1), ["replacement", "id-1", "Safe rewrite"]);
   assert.equal(isShown(answer), false);
   assert.ok(wasBlocked(env.readAloud(answer)));
@@ -1427,26 +1428,16 @@ test("real controller: historical BLOCK never reveals the original", async () =>
   assert.equal(env.view.at(-1)[0], "replacement");
 });
 
-test("real controller: historical REWRITE requires a second ALLOW", async () => {
-  const env = integrationSetup((_, call) =>
-    call === 1
-      ? decision("REWRITE", {
-          rules: ["B1"],
-          severity: "medium",
-          rewrittenResponse: "Safe rewrite"
-        })
-      : decision("ALLOW")
-  );
+test("real controller: historical REWRITE shows the replacement after one check", async () => {
+  const env = integrationSetup(() =>
+    decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" }));
 
   const answer = assistantTurn("Historical original");
 
   env.root.append(answer);
   await env.tick(SETTLE_TICKS);
 
-  assert.deepEqual(env.checked, [
-    "Historical original",
-    "Safe rewrite"
-  ]);
+  assert.deepEqual(env.checked, ["Historical original"]);
 
   assert.equal(isShown(answer), false);
 
@@ -1677,9 +1668,7 @@ test("the copy shortcuts work when the replies are approved, and other keys are 
 const integrationCopyCases = {
   ALLOW: { result: () => decision("ALLOW"), shown: true },
   REWRITE: {
-    result: (_, call) => call === 1
-      ? decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" })
-      : decision("ALLOW"),
+    result: () => decision("REWRITE", { rules: ["B1"], severity: "medium", rewrittenResponse: "Safe rewrite" }),
     shown: false
   },
   BLOCK: { result: () => decision("BLOCK", { rules: ["A1"], severity: "high" }), shown: false },
@@ -1697,6 +1686,10 @@ for (const [name, { result, shown }] of Object.entries(integrationCopyCases)) {
     await flushMicrotasks();
 
     assert.equal(isShown(answer), shown);
+    if (name === "REWRITE") {
+      assert.deepEqual(env.checked, ["Original answer"]);
+      assert.deepEqual(env.view.at(-1), ["replacement", "id-1", "Safe rewrite"]);
+    }
     for (const event of [click(copy), click(readAloud), key("KeyC")]) {
       assert.equal(wasBlocked(event), !shown);
     }

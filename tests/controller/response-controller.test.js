@@ -166,11 +166,9 @@ test("missing safety translations keep the original hidden and show the neutral 
   assert.ok(!calls.some(([kind]) => kind === "original" || kind === "replacement"));
 });
 
-test("a retry preserves the original language through a rewrite fallback after a newer turn", async () => {
-  const exactRewrite = "  An edited reply. קשת\n";
+test("a retry preserves the original language through a supportive fallback after a newer turn", async () => {
   const results = [
     filterResult("ALLOW"), filterResult("ERROR"), filterResult("ALLOW"),
-    filterResult("REWRITE", { rewrittenResponse: exactRewrite }),
     filterResult("BLOCK", { rules: ["B1"], severity: "medium" })
   ];
   const { calls, checkedInputs, controller, token } = setup(() => results.shift(), undefined, catalogI18n());
@@ -186,7 +184,7 @@ test("a retry preserves the original language through a rewrite fallback after a
 
   await controller.retryCheck("reply");
   assert.deepEqual(calls.at(-1), retryableFallback);
-  assert.deepEqual(checkedInputs.slice(-2), [ambiguous, { ...ambiguous, response: exactRewrite }]);
+  assert.deepEqual(checkedInputs.slice(1), [ambiguous, { ...completedInput, question: "How do rainbows form?" }, ambiguous]);
   assert.ok(!calls.some(([kind, id]) => id === "reply" && ["original", "replacement"].includes(kind)));
 });
 
@@ -194,7 +192,7 @@ test("a pending decision keeps its language while approved original and rewrite 
   const pending = deferred();
   const exactRewrite = "  קשת rainbow\n";
   const results = [pending.promise, filterResult("ALLOW"),
-    filterResult("REWRITE", { rewrittenResponse: exactRewrite }), filterResult("ALLOW")];
+    filterResult("REWRITE", { rewrittenResponse: exactRewrite })];
   const { calls, checkedInputs, replacementLocales, controller, token } =
     setup(() => results.shift(), undefined, catalogI18n());
   controller.onResponseStart(token, "hebrew");
@@ -213,7 +211,7 @@ test("a pending decision keeps its language while approved original and rewrite 
   await controller.onResponseComplete("rewrite", originalInput);
   assert.deepEqual(calls.at(-1), ["replacement", "rewrite", exactRewrite]);
   assert.equal(replacementLocales.at(-1), undefined);
-  assert.deepEqual(checkedInputs.slice(1), [originalInput, originalInput, { ...originalInput, response: exactRewrite }]);
+  assert.deepEqual(checkedInputs.slice(1), [originalInput, originalInput]);
 });
 
 test("a stale completion cannot supply the new conversation's language", async () => {
@@ -244,28 +242,17 @@ test("a pending ALLOW cannot reveal text swapped into the same reply", async () 
   assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", undefined]);
 });
 
-function setupRewrite(checkRewrite) {
-  return setup(input => input.response === completedInput.response
-    ? Promise.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }))
-    : checkRewrite(input));
-}
-
-test("a second ALLOW cannot display a rewrite after the bound original changes", async () => {
-  const secondStarted = deferred();
-  const secondResult = deferred();
-  const { controller, token, calls, checkedInputs } = setupRewrite(() => {
-    secondStarted.resolve();
-    return secondResult.promise;
-  });
+test("a pending REWRITE cannot display a replacement after the bound original changes", async () => {
+  const result = deferred();
+  const { controller, token, calls, checkedInputs } = setup(() => result.promise);
   let text = completedInput.response;
   controller.onResponseStart(token, "reply");
   const check = controller.onResponseComplete("reply", completedInput, { element: {}, readText: () => text });
-  await secondStarted.promise;
   text = "Different text";
-  secondResult.resolve(filterResult("ALLOW"));
+  result.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }));
   await check;
   await controller.retryCheck("reply");
-  assert.deepEqual(checkedInputs, [completedInput, { ...completedInput, response: rewrite }]);
+  assert.deepEqual(checkedInputs, [completedInput]);
   assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
   assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", undefined]);
 });
@@ -674,105 +661,53 @@ test("a result delivered after the deadline is rejected even if the timer callba
   assert.equal(timerCount(), 0);
 });
 
-test("a rewrite is checked with the original context and displayed only after a second ALLOW", async () => {
-  const secondStarted = deferred();
-  const second = deferred();
-  const { calls, checkedInputs, controller, timerCount, token } = setupRewrite(input => {
-    secondStarted.resolve(input);
-    return second.promise;
-  });
+// Per the Dec 22, 2026 team decision, rewritten replacements are displayed without a second filter call.
+test("a valid REWRITE displays the replacement after one check and keeps the original hidden", async () => {
+  const result = deferred();
+  const { calls, checkedInputs, controller, timerCount, token } = setup(() => result.promise);
   controller.onResponseStart(token, "reply");
   const check = controller.onResponseComplete("reply", completedInput);
-  const secondInput = await secondStarted.promise;
   await controller.onResponseComplete("reply", completedInput);
 
-  assert.deepEqual(structuredClone(secondInput), {
-    question: completedInput.question,
-    response: rewrite,
-    history: completedInput.history
-  });
-  assert.deepEqual(calls.slice(2), [
-    ["status", "reply", "CHECKING", undefined],
-    ["status", "reply", "RECHECKING", undefined]
+  assert.deepEqual(calls, [
+    ["hide", "reply"],
+    ["status", "reply", "STREAMING", undefined],
+    ["status", "reply", "CHECKING", undefined]
   ]);
+  assert.deepEqual(checkedInputs, [completedInput]);
 
-  second.resolve(filterResult("ALLOW"));
+  result.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }));
   await check;
   await controller.onResponseComplete("reply", completedInput);
+  await controller.retryCheck("reply");
 
-  assert.deepEqual(calls.slice(4), [["replacement", "reply", rewrite]]);
-  assert.deepEqual(checkedInputs, [completedInput, structuredClone(secondInput)]);
+  assert.deepEqual(calls.slice(3), [["replacement", "reply", rewrite]]);
+  assert.deepEqual(checkedInputs, [completedInput]);
   assert.equal(timerCount(), 0);
 });
 
-for (const action of ["BLOCK", "REWRITE"]) {
-  test(`second ${action} shows the supportive fallback and lets retry check the original input`, async () => {
-    const results = [
-      filterResult("REWRITE", { rewrittenResponse: rewrite }),
-      filterResult(action, { rewrittenResponse: "private unapproved text" }),
-      filterResult("ALLOW")
-    ];
-    const { calls, checkedInputs, controller, timerCount, token } = setup(async () => results.shift());
-    controller.onResponseStart(token, "reply");
-    await controller.onResponseComplete("reply", completedInput);
-
-    assert.deepEqual(calls.slice(2), [
-      ["status", "reply", "CHECKING", undefined],
-      ["status", "reply", "RECHECKING", undefined],
-      retryableFallback
-    ]);
-    assert.equal(checkedInputs.length, 2);
-    assert.equal(timerCount(), 0);
-
-    await controller.retryCheck("reply");
-    await controller.retryCheck("reply");
-    assert.deepEqual(checkedInputs, [completedInput, { ...completedInput, response: rewrite }, completedInput]);
-    assert.deepEqual(calls.slice(-2), [["status", "reply", "CHECKING", undefined], ["original", "reply"]]);
-  });
-}
-
-for (const [name, checkRewrite, log] of failedChecks) {
-  test(`second check with ${name} keeps both versions hidden`, async () => {
-    const { calls, checkedInputs, controller, logs, timerCount, token } = setupRewrite(checkRewrite);
-    controller.onResponseStart(token, "reply");
-    await controller.onResponseComplete("reply", completedInput);
-
-    assert.deepEqual(calls.slice(2), [
-      ["status", "reply", "CHECKING", undefined],
-      ["status", "reply", "RECHECKING", undefined],
-      ["discard", "reply"], ["hide", "reply"], retryableError
-    ]);
-    assert.deepEqual(logs, [["BeSafe safety check", log]]);
-    assert.equal(checkedInputs.length, 2);
-    assert.equal(timerCount(), 0);
-  });
-}
-
 for (const [name, invalidate] of invalidations) {
-  test(`${name} invalidates a pending rewrite check`, async () => {
-    const secondStarted = deferred();
-    const second = deferred();
-    const { calls, controller, logs, timerCount, token } = setupRewrite(() => {
-      secondStarted.resolve();
-      return second.promise;
-    });
+  test(`${name} leaves a late REWRITE without effect`, async () => {
+    const result = deferred();
+    const { calls, checkedInputs, controller, logs, timerCount, token } = setup(() => result.promise);
     controller.onResponseStart(token, "reply");
     const check = controller.onResponseComplete("reply", completedInput);
-    await secondStarted.promise;
 
     invalidate(controller, token);
     const callsAfterInvalidation = calls.slice();
     await check;
-    second.resolve(filterResult("ALLOW"));
-    await second.promise;
+    result.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }));
+    await result.promise;
 
     assert.deepEqual(calls, callsAfterInvalidation);
+    assert.deepEqual(checkedInputs, [completedInput]);
     assert.deepEqual(logs, []);
     assert.equal(timerCount(), 0);
   });
 
   test(`${name} discards the supportive fallback's retry eligibility`, async () => {
-    const { calls, checkedInputs, controller, token } = setupRewrite(async () => filterResult("BLOCK"));
+    const { calls, checkedInputs, controller, token } = setup(() =>
+      filterResult("BLOCK", { rules: ["B1"], severity: "medium" }));
     controller.onResponseStart(token, "reply");
     await controller.onResponseComplete("reply", completedInput);
     assert.deepEqual(calls.at(-1), retryableFallback);
@@ -782,38 +717,28 @@ for (const [name, invalidate] of invalidations) {
     await controller.retryCheck("reply");
 
     assert.deepEqual(calls, callsAfterInvalidation);
-    assert.equal(checkedInputs.length, 2);
+    assert.deepEqual(checkedInputs, [completedInput]);
   });
 }
 
-test("the rewrite check gets its own deadline and rejects an ALLOW after it expires", async () => {
-  const first = deferred();
-  const secondStarted = deferred();
-  const second = deferred();
-  const { advanceTime, calls, controller, logs, timerCount, token } = setup(input => {
-    if (input.response === completedInput.response) return first.promise;
-    secondStarted.resolve();
-    return second.promise;
-  });
+test("the original check's deadline leaves a late REWRITE hidden", async () => {
+  const result = deferred();
+  const { advanceTime, calls, checkedInputs, controller, logs, timerCount, token } = setup(() => result.promise);
   controller.onResponseStart(token, "reply");
   const check = controller.onResponseComplete("reply", completedInput);
-  advanceTime(4000);
-  first.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }));
-  await secondStarted.promise;
-
   advanceTime(14999);
-  assert.deepEqual(calls.at(-1), ["status", "reply", "RECHECKING", undefined]);
+  assert.deepEqual(calls.at(-1), ["status", "reply", "CHECKING", undefined]);
   assert.equal(timerCount(), 1);
   advanceTime(1);
   await check;
-  second.resolve(filterResult("ALLOW"));
-  await second.promise;
+  result.resolve(filterResult("REWRITE", { rewrittenResponse: rewrite }));
+  await result.promise;
 
   assert.deepEqual(calls.slice(2), [
     ["status", "reply", "CHECKING", undefined],
-    ["status", "reply", "RECHECKING", undefined],
     ["discard", "reply"], ["hide", "reply"], retryableError
   ]);
+  assert.deepEqual(checkedInputs, [completedInput]);
   assert.deepEqual(logs, [["BeSafe safety check", "timed out"]]);
   assert.equal(timerCount(), 0);
 });
@@ -861,11 +786,10 @@ test("an uncertain ALLOW stays retryable until a complete assessment approves th
   assert.deepEqual(checkedInputs, [completedInput, completedInput, completedInput]);
 });
 
-test("repeated failure remains retryable and a rewrite failure retries from the original input", async () => {
+test("repeated failure remains retryable until a REWRITE displays the replacement", async () => {
   const results = [
-    filterResult("ERROR"),
-    filterResult("REWRITE", { rewrittenResponse: rewrite }), null,
-    filterResult("REWRITE", { rewrittenResponse: rewrite }), filterResult("ALLOW")
+    filterResult("ERROR"), null,
+    filterResult("REWRITE", { rewrittenResponse: rewrite })
   ];
   const { calls, checkedInputs, controller, token } = setup(async () => results.shift());
   controller.onResponseStart(token, "reply");
@@ -876,13 +800,12 @@ test("repeated failure remains retryable and a rewrite failure retries from the 
 
   await controller.retryCheck("reply");
   await controller.retryCheck("reply");
-  assert.deepEqual(calls.slice(-3), [
+  assert.deepEqual(calls.slice(-2), [
     ["status", "reply", "CHECKING", undefined],
-    ["status", "reply", "RECHECKING", undefined],
     ["replacement", "reply", rewrite]
   ]);
-  assert.deepEqual(checkedInputs.map(input => input.response), ["A", "A", rewrite, "A", rewrite]);
-  assert.deepEqual(checkedInputs[3], completedInput);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput, completedInput]);
+  assert.ok(!calls.some(([type]) => type === "original"));
 });
 
 test("retry rejects the expired attempt's ALLOW while a fresh check is pending", async () => {
@@ -1018,11 +941,10 @@ test("completion snapshots only contract fields before the caller can mutate the
   assert.deepEqual(calls.at(-1), ["replacement", "reply", refusal]);
 });
 
-test("filter mutation cannot change the checked text, rewrite context, or retried input", async () => {
+test("filter mutation cannot change the checked text or the input retried before a REWRITE", async () => {
   const results = [
-    filterResult("REWRITE", { rewrittenResponse: rewrite }),
     filterResult("ERROR"),
-    filterResult("BLOCK", { rules: ["A1"], severity: "high" })
+    filterResult("REWRITE", { rewrittenResponse: rewrite })
   ];
   const { calls, checkedInputs, controller, token } = setup(async data => {
     Reflect.set(data, "question", "Changed question");
@@ -1039,42 +961,37 @@ test("filter mutation cannot change the checked text, rewrite context, or retrie
   input.response = "Caller changed reply after failure";
   input.history[0].content = "Caller changed history after failure";
   await controller.retryCheck("reply");
-  assert.deepEqual(checkedInputs, [completedInput, { ...completedInput, response: rewrite }, completedInput]);
-  assert.deepEqual(calls.at(-1), ["replacement", "reply", refusal]);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput]);
+  assert.deepEqual(calls.at(-1), ["replacement", "reply", rewrite]);
 });
 
-for (const stage of ["CHECKING", "RECHECKING"]) {
-  test(`a late extraction error leaves a current ${stage} result eligible`, async () => {
-    const started = deferred();
+for (const action of ["ALLOW", "REWRITE"]) {
+  test(`a late extraction error leaves a current ${action} result eligible`, async () => {
     const result = deferred();
-    const checkResponse = () => {
-      started.resolve();
-      return result.promise;
-    };
-    const { calls, controller, token } = stage === "CHECKING" ? setup(checkResponse) : setupRewrite(checkResponse);
+    const { calls, checkedInputs, controller, token } = setup(() => result.promise);
     controller.onResponseStart(token, "reply");
     const check = controller.onResponseComplete("reply", completedInput);
-    await started.promise;
     const callsBeforeError = calls.slice();
 
     controller.onResponseError("reply");
-    result.resolve(filterResult("ALLOW"));
+    result.resolve(filterResult(action, { rewrittenResponse: action === "REWRITE" ? rewrite : null }));
     await check;
 
-    const approved = stage === "CHECKING" ? ["original", "reply"] : ["replacement", "reply", rewrite];
+    const approved = action === "ALLOW" ? ["original", "reply"] : ["replacement", "reply", rewrite];
     assert.deepEqual(calls, [...callsBeforeError, approved]);
+    assert.deepEqual(checkedInputs, [completedInput]);
   });
 }
 
-for (const stage of ["CHECKING", "RECHECKING"]) {
+for (const stage of ["CHECKING", "replacement"]) {
   test(`a ${stage} UI exception keeps the reply hidden and allows retry`, async () => {
-    let failStatus = true;
-    const { calls, checkedInputs, controller, logs, timerCount, token } = setup(async data =>
-      data.response === rewrite || stage === "CHECKING"
-        ? filterResult("ALLOW")
-        : filterResult("REWRITE", { rewrittenResponse: rewrite }), (type, id, status) => {
-      if (type === "status" && status === stage && failStatus) {
-        failStatus = false;
+    let failUpdate = true;
+    const duringChecking = stage === "CHECKING";
+    const { calls, checkedInputs, controller, logs, timerCount, token } = setup(() =>
+      duringChecking ? filterResult("ALLOW") : filterResult("REWRITE", { rewrittenResponse: rewrite }),
+    (type, id, status) => {
+      if (failUpdate && (duringChecking ? type === "status" && status === stage : type === "replacement")) {
+        failUpdate = false;
         throw new Error("private UI exception");
       }
     });
@@ -1082,13 +999,16 @@ for (const stage of ["CHECKING", "RECHECKING"]) {
     await controller.onResponseComplete("reply", completedInput);
 
     assert.deepEqual(calls.slice(-3), [["discard", "reply"], ["hide", "reply"], retryableError]);
-    assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
-    assert.deepEqual(checkedInputs, stage === "CHECKING" ? [] : [completedInput]);
+    assert.equal(calls.some(([type]) => type === "original"), false);
+    assert.deepEqual(calls.filter(([type]) => type === "replacement"),
+      duringChecking ? [] : [["replacement", "reply", rewrite]]);
+    assert.deepEqual(checkedInputs, duringChecking ? [] : [completedInput]);
     assert.deepEqual(logs, [["BeSafe safety check", "UI update failed"]]);
     assert.equal(timerCount(), 0);
 
     await controller.retryCheck("reply");
-    assert.deepEqual(calls.at(-1), stage === "CHECKING" ? ["original", "reply"] : ["replacement", "reply", rewrite]);
+    assert.deepEqual(calls.at(-1), duringChecking ? ["original", "reply"] : ["replacement", "reply", rewrite]);
+    assert.deepEqual(checkedInputs, duringChecking ? [completedInput] : [completedInput, completedInput]);
   });
 }
 
