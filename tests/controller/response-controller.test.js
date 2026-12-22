@@ -686,6 +686,21 @@ test("a valid REWRITE displays the replacement after one check and keeps the ori
   assert.equal(timerCount(), 0);
 });
 
+test("an unchanged REWRITE keeps the original hidden and shows the supportive fallback", async () => {
+  const { calls, checkedInputs, controller, token } = setup(() =>
+    filterResult("REWRITE", { rewrittenResponse: completedInput.response }));
+  controller.onResponseStart(token, "reply");
+  await controller.onResponseComplete("reply", completedInput);
+
+  assert.deepEqual(calls, [
+    ["hide", "reply"],
+    ["status", "reply", "STREAMING", undefined],
+    ["status", "reply", "CHECKING", undefined],
+    retryableFallback
+  ]);
+  assert.deepEqual(checkedInputs, [completedInput]);
+});
+
 for (const [name, invalidate] of invalidations) {
   test(`${name} leaves a late REWRITE without effect`, async () => {
     const result = deferred();

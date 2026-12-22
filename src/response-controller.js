@@ -194,6 +194,10 @@ function createResponseController(dependencies) {
         return;
       }
 
+      if (firstCheck.rewrittenResponse === data.response) {
+        showSupportiveFallback(responseId, response, review);
+        return;
+      }
       ui.showReplacement(responseId, firstCheck.rewrittenResponse);
       clearCheckState(response);
       response.status = "REPLACED";
