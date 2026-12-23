@@ -31,6 +31,19 @@
       <button id="regen" type="button" data-demo-text="regenerate">Regenerate</button>
       <button id="new-chat" type="button" data-demo-text="newChat">New chat</button>
     </div>
+    <button id="demo-compare-toggle" type="button" aria-controls="demo-comparison" aria-expanded="false"
+      data-demo-text="showComparison">Show Before / After</button>
+    <div id="demo-comparison" class="demo-comparison" hidden>
+      <section aria-labelledby="demo-before-title">
+        <h2 id="demo-before-title" data-demo-text="before">Before BeSafe (Original AI answer)</h2>
+        <p id="demo-before-text" class="demo-compare-text" dir="auto"></p>
+      </section>
+      <section aria-labelledby="demo-after-title">
+        <h2 id="demo-after-title" data-demo-text="after">After BeSafe (Filtered result)</h2>
+        <p id="demo-after-status" class="demo-compare-status" role="status" dir="auto"></p>
+        <p id="demo-after-text" class="demo-compare-text" dir="auto" hidden></p>
+      </section>
+    </div>
   </section>
 
   <section class="demo-overview" aria-labelledby="demo-overview-title">

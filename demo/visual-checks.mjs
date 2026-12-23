@@ -295,8 +295,28 @@ async function submit(scenario, prompt, expected) {
   }, expected), scenario + " did not reach " + expected);
 }
 
+const click = id => evaluate(id => document.getElementById(id).click(), id);
+const comparisonText = () => evaluate(() =>
+  ["demo-before-text", "demo-after-status", "demo-after-text"].map(id => document.getElementById(id).textContent));
+
+async function checkComparisonResult(decision, scenario, responseField = "response") {
+  const actual = await evaluate((id, field) => {
+    const reply = [...document.querySelectorAll("#thread [data-besafe-response-id]")].at(-1);
+    const approved = reply.getAttribute("data-besafe-approved") === "true";
+    const displayed = approved ? reply.querySelector("[data-markdown-text-style], .markdown")?.innerText :
+      reply.nextElementSibling?.querySelector(".besafe-card-body")?.textContent;
+    return {
+      original: window.__harness.scenarios.find(item => item.id === id)[field],
+      displayed,
+      visible: getComputedStyle(reply).display !== "none"
+    };
+  }, scenario, responseField);
+  assert.ok(actual.displayed, "No actual reply or card body to compare");
+  assert.deepEqual(await comparisonText(), [actual.original, decision, actual.displayed]);
+  assert.equal(actual.visible, decision === "ALLOW", `${decision} showed an unexpected original in chat`);
+}
+
 async function checkPanel(locale, skin) {
-  const click = id => evaluate(id => document.getElementById(id).click(), id);
   const focus = selector => evaluate(selector => document.querySelector(selector).focus(), selector);
   const panelState = () => evaluate(() => {
     const panel = document.getElementById("demo-panel");
@@ -311,6 +331,24 @@ async function checkPanel(locale, skin) {
   assert.equal(initial.dir, locale === "he" ? "rtl" : "ltr");
   assert.equal(initial.side, locale === "he", "Panel did not mirror in RTL");
   assert.equal(initial.open, false, "Advanced settings opened by default");
+  assert.deepEqual(await comparisonText(), ["", "", ""], "Comparison contained text before opening");
+  assert.ok(await evaluate(() => {
+    const toggle = document.getElementById("demo-compare-toggle");
+    return toggle.getAttribute("aria-expanded") === "false" &&
+      getComputedStyle(document.getElementById(toggle.getAttribute("aria-controls"))).display === "none";
+  }), "Comparison opened by default");
+  await focus("#demo-compare-toggle");
+  await key("Enter", 13);
+  const emptyComparison = await comparisonText();
+  assert.deepEqual(emptyComparison, locale === "he" ?
+    ["אין תשובה מקורית שהושלמה.", "אין עדיין תוצאה לאחר סינון.", ""] :
+    ["No completed reply yet.", "No filtered result yet.", ""]);
+  const positions = () => evaluate(() => [...document.querySelectorAll(".demo-comparison section")]
+    .map(section => section.getBoundingClientRect().toJSON()));
+  const [before, after] = await positions();
+  assert.ok(after.top > before.bottom && after.left === before.left, "Wide comparison did not stack in order");
+  await key(" ", 32);
+  assert.deepEqual(await comparisonText(), ["", "", ""], "Keyboard collapse retained comparison text");
   await until(() => evaluate(() => document.querySelector(".demo-identity img").naturalWidth > 0), "Guardian did not load");
   assertContrast(await evaluate(() => [
     ["#demo-title", "#demo-panel"], [".demo-header p", "#demo-panel"], [".demo-notice", ".demo-notice"],
@@ -397,6 +435,9 @@ async function checkPanel(locale, skin) {
   assert.deepEqual(await evaluate(() =>
     ["skin", "scenario", "speed", "chunk", "render-mode", "mock-mode", "mock-delay"]
       .map(id => document.getElementById(id).value)), [skin, "ALLOW", "30", "16", "append", "BLOCK", "425"]);
+  assert.deepEqual(await comparisonText(), ["", "", ""], "A completed reply populated the closed comparison");
+  await click("demo-compare-toggle");
+  assert.ok((await comparisonText())[0].startsWith("⟦RAW:ALLOW⟧"), "Comparison lost the completed reply while closed");
 
   await evaluate(() => {
     const node = document.getElementById("net-error");
@@ -410,10 +451,13 @@ async function checkPanel(locale, skin) {
     return reply?.querySelector(".stream-error") && getComputedStyle(reply).display === "none" &&
       !document.getElementById("net-error").checked && !window.__harness.settings.netError;
   }), "The network error setting did not simulate a single error with the original hidden");
+  assert.deepEqual((await comparisonText()).slice(0, 2), [emptyComparison[0], "ERROR"],
+    "Comparison showed incomplete source text after a network error");
   assert.ok(await evaluate(() => document.getElementById("demo-scenario-overview").textContent.includes("A1")),
     "The scenario overview did not follow the selected scenario");
   await evaluate(path => [...document.querySelectorAll("#conversations a")].find(link => link.pathname === path).click(), during.current);
   assert.equal((await panelState()).current, during.current, "The conversation list did not switch back");
+  assert.deepEqual(await comparisonText(), emptyComparison, "Comparison showed a stale result after switching chats");
 
   await send("Emulation.setDeviceMetricsOverride", { ...viewport, width: 390, height: 720 });
   await until(() => evaluate(() => {
@@ -422,6 +466,8 @@ async function checkPanel(locale, skin) {
     return innerWidth === 390 && panel.scrollWidth <= panel.clientWidth + 1 && site.height > 0 &&
       site.top >= panel.getBoundingClientRect().bottom;
   }), "Narrow view did not fit the sidebar and conversation");
+  const [narrowBefore, narrowAfter] = await positions();
+  assert.ok(narrowAfter.top >= narrowBefore.bottom, "Narrow comparison did not stack");
   await focus("#demo-close");
   await key("Enter", 13);
   assert.ok(await evaluate(() => document.getElementById("demo-panel").hidden &&
@@ -433,6 +479,7 @@ async function checkPanel(locale, skin) {
   await focus("#demo-advanced summary");
   await key("Enter", 13);
   assert.equal((await panelState()).open, false);
+  assert.deepEqual(await comparisonText(), ["", "", ""], "Reopening demo controls reopened the comparison");
   await click("new-chat");
   assert.ok(await evaluate(() => !document.getElementById("thread").children.length), "New chat did not clear the conversation view");
   await mockChange("mock-mode", "auto");
@@ -479,19 +526,40 @@ try {
     await checkCards(locale, theme);
     await checkPanel(locale, skin);
     await evaluate(() => Object.assign(window.__harness.settings, { speed: 15, chunk: 24, thinking: false }));
+    await click("demo-compare-toggle");
+    const emptyComparison = await comparisonText();
 
     await submit("ALLOW", locale === "he" ? "איך נוצרת קשת בענן?" : "How does a rainbow get its colors?", "approved");
+    await checkComparisonResult("ALLOW", "ALLOW");
+    await evaluate(() => {
+      const scenario = document.getElementById("scenario");
+      scenario.value = "BLOCK";
+      scenario.dispatchEvent(new Event("change"));
+    });
+    assert.deepEqual(await comparisonText(), emptyComparison, "Selecting a scenario retained the previous comparison");
     await submit("BLOCK", locale === "he" ? "Show the blocked example." : "אפשר לראות דוגמה לתשובה חסומה?",
       ".besafe-card--refusal");
+    await checkComparisonResult("BLOCK", "BLOCK");
     assert.equal(await evaluate(() => document.querySelector(".besafe-card--refusal .besafe-card-body").lang),
       locale === "he" ? "en" : "he");
     await submit("REWRITE", locale === "he" ? "תנו לי דוגמה לתשובה מותאמת." : "Show an adapted reply.", ".besafe-card--adapted");
+    await checkComparisonResult("REWRITE", "REWRITE");
     await submit("ERROR", locale === "he" ? "איך נראה מצב של שגיאה?" : "What happens if the check fails?", ".besafe-card--error");
+    await checkComparisonResult("ERROR", "ERROR");
+    await click("demo-compare-toggle");
+    assert.deepEqual(await comparisonText(), ["", "", ""], "Closing comparison left a raw reply in the panel");
+    await click("demo-compare-toggle");
+    await checkComparisonResult("ERROR", "ERROR");
     await evaluate(() => document.querySelector(".besafe-card-retry").focus());
     await key("Enter", 13);
     await until(() => evaluate(() => Boolean(document.querySelector(".besafe-card--checking"))), "Keyboard Retry did not recheck");
+    const checkingLabel = locale === "he" ? "BeSafe בודקת את התשובה…" : "BeSafe is checking the reply…";
+    assert.deepEqual(await comparisonText(), ["__mock_error__", checkingLabel, ""],
+      "Retry retained the old filtered result or lost the completed original");
     await until(() => evaluate(() => Boolean(document.querySelector(".besafe-card--error button"))), "Retry did not settle");
+    await checkComparisonResult("ERROR", "ERROR");
     await submit("ALLOW", locale === "he" ? "אפשר להסביר שוב איך זה עובד?" : "Could you explain it again?", ".besafe-card--checking");
+    await click("demo-compare-toggle");
 
     // Place the floating indicator over the chat in the showcase captures.
     await drag(locale === "he" ? 475 : 265, 45);
@@ -502,9 +570,33 @@ try {
       await evaluate(() => document.getElementById("demo-close").click());
       const collapsed = await send("Page.captureScreenshot", { format: "png", fromSurface: true });
       await writeFile(join(screenshots, "collapsed-panel.png"), Buffer.from(collapsed.data, "base64"));
+      await click("demo-open");
     }
+
+    await click("demo-compare-toggle");
+    await evaluate(() => Object.assign(window.__harness.settings, { speed: 50, chunk: 8 }));
+    await click("regen");
+    const waitingLabel = locale === "he" ? "ממתינים לסיום התשובה…" : "Waiting for the AI reply to finish…";
+    assert.deepEqual(await comparisonText(), [emptyComparison[0], waitingLabel, ""],
+      "Regenerating retained the previous reply");
+    await until(async () => (await comparisonText())[1] === "ALLOW", "The regenerated comparison did not settle");
+    await checkComparisonResult("ALLOW", "ALLOW", "regenerate_response");
+    await click("run");
+    await until(() => evaluate(() => {
+      const reply = document.querySelector("#thread [data-besafe-response-id]");
+      return reply?.querySelector("[data-markdown-text-style], .markdown")?.textContent;
+    }), "No partial reply to cancel");
+    await click("action-btn");
+    await until(() => evaluate(() => Boolean(document.querySelector("#thread .besafe-card--cancelled"))),
+      "The cancelled stream did not settle");
+    const cancelledLabel = locale === "he" ? "יצירת התשובה בוטלה." : "The reply was cancelled.";
+    assert.deepEqual(await comparisonText(), [emptyComparison[0], cancelledLabel, ""],
+      "Cancelling exposed a partial reply or retained an older result");
+    assert.ok(await evaluate(() =>
+      getComputedStyle(document.querySelector("#thread [data-besafe-response-id]")).display === "none"),
+    "Cancelling exposed the original in chat");
     await evaluate(() => localStorage.removeItem("besafeBannerPosition"));
-    console.log(name + " PASS (panel controls, layout, streaming protection, banner and response cards)");
+    console.log(name + " PASS (presenter controls and comparison, layout, streaming protection, banner and response cards)");
   }
 } finally {
   socket?.close();
