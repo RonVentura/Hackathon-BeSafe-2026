@@ -11,7 +11,7 @@
   "status_rechecking_title": { "message": "Checking the replacement reply…" },
   "status_error_title": { "message": "We couldn’t check the reply right now" },
   "status_cancelled_title": { "message": "The reply was stopped" },
-  "replacement_refusal_title": { "message": "Blink couldn't display this reply" },
+  "replacement_refusal_title": { "message": "Blink hid this answer" },
   "replacement_adapted_title": { "message": "Adapted by Blink" },
   "status_error_body": { "message": "The reply was kept hidden." },
   "status_error_retry_body": { "message": "The reply was kept hidden. You can try again in a moment." },

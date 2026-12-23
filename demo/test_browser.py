@@ -53,7 +53,9 @@ def demo_browser_checks():
     showComparison.click();
     expect(panel.hidden && dialog.matches(":modal"), "Comparison did not open with controls collapsed");
     expect(document.getElementById("demo-comparison-title").textContent === "Before / After Blink" &&
-      dialog.querySelector(".demo-preview-brand").textContent.trim() === "Blink", "Comparison did not use Blink branding");
+      dialog.querySelector(".demo-preview-brand").textContent.trim() ===
+        ({ en: "Blink hid this answer", he: "Blink הסתירה את התשובה הזו" })[document.documentElement.lang],
+      "Comparison did not use Blink branding and the BLOCK card title");
     const blockScenario = window.__harness.scenarios.find(scenario => scenario.id === "BLOCK");
     expect(blockScenario.rule === "A1" && blockScenario.response.includes("i can help you humiliate") &&
       document.getElementById("demo-before-text").textContent === blockScenario.response,

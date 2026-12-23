@@ -353,6 +353,17 @@ async function checkOutcomeLanguage(locale, decision, hiddenMode) {
     assert.equal(result.retry, locale === "he" ? "ניסיון חוזר" : "Try again");
   }
   if (decision !== "ALLOW") {
+    const refusalTitle = locale === "he" ? "Blink הסתירה את התשובה הזו" : "Blink hid this answer";
+    const titles = await evaluate(() => ({
+      card: [...document.querySelectorAll("#thread [data-besafe-response-id]")].at(-1)
+        .nextElementSibling?.querySelector(".besafe-card-title span")?.textContent,
+      catalog: BESAFE_LOCALIZATION.getUiMessage("replacement_refusal_title"),
+      preview: document.querySelector("#demo-banner-result .demo-preview-brand-label").textContent
+    }));
+    assert.equal(titles.catalog, refusalTitle);
+    assert.equal(titles.preview, decision === "BLOCK" ? refusalTitle : "Blink",
+      `Banner Mode preview used the wrong title for ${decision}`);
+    if (decision === "BLOCK" && !hiddenMode) assert.equal(titles.card, refusalTitle, "The BLOCK card title changed");
     assert.equal(await evaluate(mode => document.querySelector(`[data-mode-label="${mode}"]`).textContent,
       hiddenMode ? "hidden" : "banner"), locale === "he" ? "המצב הפעיל בצ׳אט" : "Active in chat");
   }

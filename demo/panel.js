@@ -143,6 +143,8 @@ const comparisonViews = comparison.querySelector(".demo-comparison-views");
 const modeLabels = comparison.querySelectorAll("[data-mode-label]");
 const bannerResult = document.getElementById("demo-banner-result");
 const brand = bannerResult.querySelector(".demo-preview-brand");
+const brandLabel = brand.querySelector(".demo-preview-brand-label");
+const refusalTitles = JSON.parse(comparison.dataset.refusalTitles);
 const hiddenRetry = document.getElementById("demo-hidden-retry");
 const bannerRetry = document.getElementById("demo-banner-retry");
 const latestReply = () => [...thread.querySelectorAll("[data-test-msg]")].at(-1);
@@ -206,6 +208,9 @@ function updateComparison() {
   setComparisonText("demo-banner-text", text ?? status ?? label("errorResult"));
   hiddenRetry.hidden = bannerRetry.hidden = !retry;
   brand.hidden = !decision || decision === "ALLOW";
+  // A Banner Mode BLOCK card is titled with replacement_refusal_title, even while chat uses Hidden Mode.
+  const brandText = decision === "BLOCK" ? refusalTitles[locale] : "Blink";
+  if (brandLabel.textContent !== brandText) brandLabel.textContent = brandText;
   if (brand.hidden) bannerResult.removeAttribute("data-decision");
   else bannerResult.dataset.decision = decision;
   comparison.dataset.decision = decision ?? "";

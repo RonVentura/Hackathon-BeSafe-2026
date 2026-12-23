@@ -11,7 +11,7 @@
   "status_rechecking_title": { "message": "בודקים את התשובה החלופית…" },
   "status_error_title": { "message": "לא הצלחנו לבדוק את התשובה כרגע" },
   "status_cancelled_title": { "message": "יצירת התשובה הופסקה" },
-  "replacement_refusal_title": { "message": "Blink לא הצליחה להציג את התשובה הזו" },
+  "replacement_refusal_title": { "message": "Blink הסתירה את התשובה הזו" },
   "replacement_adapted_title": { "message": "הותאם על ידי Blink" },
   "status_error_body": { "message": "התשובה לא הוצגה." },
   "status_error_retry_body": { "message": "התשובה לא הוצגה. אפשר לנסות שוב בעוד רגע." },
