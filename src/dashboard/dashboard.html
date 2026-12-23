@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="he" dir="rtl" data-besafe-brand>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blink - סטטיסטיקות להורים</title>
+  <link rel="icon" href="../../assets/brand/icons/besafe-32.png">
+  <link rel="stylesheet" href="../ui/brand-tokens.css">
+  <link rel="stylesheet" href="../ui/safety-banner.css">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <img src="../../assets/brand/besafe-mascot.svg" alt="" width="72" height="63">
+      <div>
+        <h1>Blink להורים</h1>
+        <p>סטטיסטיקות מ-7 הימים האחרונים</p>
+      </div>
+    </header>
+
+    <form id="pin-form" class="besafe-card pin-card" data-besafe-brand hidden>
+      <h2 id="pin-title"></h2>
+      <p id="pin-help"></p>
+      <label for="pin">קוד הורים (4 ספרות)</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required>
+      <div id="pin-confirm-field">
+        <label for="pin-confirm">הקלידו את הקוד שוב</label>
+        <input id="pin-confirm" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+      </div>
+      <button id="pin-submit" class="besafe-card-retry" type="submit"></button>
+      <p id="pin-error" class="error" role="alert"></p>
+    </form>
+
+    <p id="message" class="besafe-card" data-besafe-brand role="status" hidden></p>
+
+    <div id="stats" hidden>
+      <section class="tiles" aria-label="סיכום">
+        <div class="besafe-card tile" data-besafe-brand><span>שיחות</span><strong id="conversations"></strong></div>
+        <div class="besafe-card tile" data-besafe-brand><span>תשובות שנבדקו</span><strong id="total"></strong></div>
+      </section>
+
+      <section class="besafe-card" data-besafe-brand>
+        <h2>מה קרה לתשובות</h2>
+        <div id="actions-bar" class="stacked-bar" aria-hidden="true"></div>
+        <ul id="actions-list" class="legend"></ul>
+      </section>
+
+      <section class="besafe-card" data-besafe-brand>
+        <h2>רמת החומרה</h2>
+        <p class="note">מתוך התשובות ששוכתבו או נחסמו</p>
+        <ul id="severity-list" class="bars"></ul>
+      </section>
+
+      <section class="besafe-card" data-besafe-brand>
+        <h2>שעות הפעילות</h2>
+        <p id="peak" class="note"></p>
+        <div id="hours" class="hours" dir="ltr" aria-hidden="true"></div>
+        <details>
+          <summary>הצגה כטבלה</summary>
+          <table>
+            <thead><tr><th scope="col">שעה</th><th scope="col">תשובות</th></tr></thead>
+            <tbody id="hours-table"></tbody>
+          </table>
+        </details>
+      </section>
+
+      <section class="besafe-card" data-besafe-brand>
+        <h2>ChatGPT ו-Gemini</h2>
+        <table>
+          <thead><tr><th scope="col">אתר</th><th scope="col">שיחות</th><th scope="col">תשובות</th></tr></thead>
+          <tbody id="sites-table"></tbody>
+        </table>
+      </section>
+
+      <p id="missing-note" class="note" hidden></p>
+      <p class="note">הנתונים נשמרים רק במחשב הזה. תוכן השיחות לא מוצג כאן.</p>
+    </div>
+  </main>
+  <script src="../decision-store.js"></script>
+  <script src="stats.js"></script>
+  <script src="parent-pin.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

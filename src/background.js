@@ -70,7 +70,18 @@ function isCacheableResult(result) {
   return true;
 }
 
-async function checkWithCache(input) {
+// The site and conversation ID are kept only for the parent dashboard.
+// They stay on this computer and are never sent to the filter server.
+function cleanSource(source) {
+  const { site, conversationId } = source ?? {};
+  return {
+    site: ["chatgpt", "gemini"].includes(site) ? site : null,
+    conversationId: typeof conversationId === "string" && conversationId.length > 0 &&
+      conversationId.length <= 200 ? conversationId : null
+  };
+}
+
+async function checkWithCache(input, source) {
   let key = null;
   try {
     key = await makeFingerprint(input);
@@ -126,7 +137,7 @@ async function checkWithCache(input) {
 
   if (key) {
     try {
-      await globalThis.decisionStore.save(key, result);
+      await globalThis.decisionStore.save(key, result, cleanSource(source));
     } catch (error) {
       console.warn("BeSafe cache write failed", error);
     }
@@ -150,7 +161,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse(result);
   };
 
-  checkWithCache(message.input)
+  checkWithCache(message.input, message.source)
     .then(respondOnce)
     .catch(() => respondOnce({ ...ERROR_FALLBACK }));
   return true;

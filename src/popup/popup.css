@@ -57,3 +57,26 @@ h1 {
   color: #475569;
   font-size: 12px;
 }
+
+.dashboard-link {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 6px;
+  border: 1px solid #ded5db;
+  border-radius: 8px;
+  color: #90245b;
+  background: #fff1f5;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dashboard-link:hover {
+  border-color: #c83d80;
+  background: #fae0eb;
+}
+
+.dashboard-link:focus-visible {
+  outline: 2px solid #96245d;
+  outline-offset: 2px;
+}
