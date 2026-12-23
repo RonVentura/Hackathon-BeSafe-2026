@@ -4,6 +4,10 @@
   const status = document.getElementById("mode-status");
   let hiddenMode = true;
 
+  document.getElementById("open-dashboard").addEventListener("click", () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL("src/dashboard/dashboard.html") });
+  });
+
   function render() {
     modeLabel.textContent = hiddenMode
       ? "מצב סמוי (Hidden Mode)"

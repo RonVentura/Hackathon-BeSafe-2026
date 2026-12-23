@@ -1,0 +1,292 @@
+/* Colors and cards come from brand-tokens.css and safety-banner.css.
+   This file only adds the page layout and the charts. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(var(--besafe-brand-surface), #191919);
+  --text: light-dark(var(--besafe-brand-ink), #f5f5f5);
+  --secondary: light-dark(#565058, #d0c8ce);
+  --line: light-dark(#ded5db, #50494e);
+  --allow: #16a34a;
+  --rewrite: #7c6bd6;
+  --block: var(--besafe-brand-hover);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 16px/1.5 var(--besafe-brand-font);
+}
+
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 28px 16px 48px;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+/* The mascot has a dark outline, so it needs a light background in dark mode. */
+.page-header img {
+  padding: 6px;
+  border-radius: 12px;
+  background: light-dark(transparent, var(--besafe-brand-surface));
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 28px;
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: 18px;
+}
+
+.page-header p,
+.note {
+  color: var(--secondary);
+}
+
+.note {
+  font-size: 14px;
+}
+
+.besafe-card[data-besafe-brand] {
+  margin-block: 14px;
+  padding: 18px 20px;
+}
+
+/* PIN screen */
+.pin-card {
+  max-width: 380px;
+}
+
+.pin-card label {
+  display: block;
+  margin-top: 12px;
+  font-weight: 600;
+}
+
+.pin-card input {
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--besafe-secondary-text);
+  border-radius: 8px;
+  background: var(--besafe-surface);
+  color: inherit;
+  font: 22px/1.4 var(--besafe-brand-font);
+  letter-spacing: 0.4em;
+  text-align: center;
+  direction: ltr;
+}
+
+.pin-card input:focus-visible {
+  outline: 2px solid var(--besafe-focus);
+  outline-offset: 1px;
+}
+
+.pin-card .besafe-card-retry {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 16px;
+}
+
+.error {
+  min-height: 24px;
+  margin-top: 8px;
+  color: var(--besafe-accent-text);
+}
+
+/* Summary numbers */
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.tiles .tile {
+  margin-block: 0;
+}
+
+.tile span {
+  display: block;
+  color: var(--secondary);
+}
+
+.tile strong {
+  font-size: 40px;
+  line-height: 1.2;
+}
+
+/* Approved, rewritten and blocked */
+.stacked-bar {
+  display: flex;
+  gap: 2px;
+  height: 20px;
+  margin-top: 14px;
+}
+
+.stacked-bar span {
+  min-width: 4px;
+  border-radius: 4px;
+}
+
+.legend,
+.bars {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+}
+
+[data-kind="ALLOW"] { background: var(--allow); }
+[data-kind="REWRITE"] { background: var(--rewrite); }
+[data-kind="BLOCK"] { background: var(--block); }
+
+/* Severity */
+.bars li {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bar span {
+  height: 16px;
+  border-radius: 4px 0 0 4px;
+  background: var(--besafe-brand-primary);
+}
+
+/* Active hours */
+.hours {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 2px;
+  margin: 34px 0 14px;
+}
+
+.hour {
+  position: relative;
+  text-align: center;
+}
+
+.hour-area {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 130px;
+  border-bottom: 1px solid var(--line);
+}
+
+.hour-area span {
+  width: 100%;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--besafe-brand-mascot-accent);
+}
+
+.hour[data-peak] .hour-area span,
+.hour:hover .hour-area span {
+  background: var(--besafe-brand-primary);
+}
+
+.hour-label {
+  height: 20px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.hour:hover::before {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  z-index: 1;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--page);
+  font-size: 13px;
+  white-space: nowrap;
+  direction: rtl;
+  transform: translateX(-50%);
+}
+
+.hour:nth-child(-n + 3):hover::before {
+  left: 0;
+  transform: none;
+}
+
+.hour:nth-child(n + 22):hover::before {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+/* Tables */
+summary {
+  cursor: pointer;
+}
+
+table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+
+thead th {
+  color: var(--secondary);
+  font-size: 14px;
+}

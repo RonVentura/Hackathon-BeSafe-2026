@@ -77,15 +77,37 @@ async function get(key) {
   });
 }
 
-async function save(key, result) {
+async function save(key, result, source) {
   if (!validKey(key)) throw new TypeError("Decision key must be a non-empty string");
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("decisions", "readwrite");
-    tx.objectStore("decisions").put({ key, result, savedAt: Date.now() });
+    tx.objectStore("decisions").put({
+      key,
+      result,
+      savedAt: Date.now(),
+      site: source?.site ?? null,
+      conversationId: source?.conversationId ?? null
+    });
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error || new Error("Could not save decision"));
     tx.onabort = () => reject(tx.error || new Error("Decision save was aborted"));
+  });
+}
+
+// Returns every decision saved at or after the given time (milliseconds).
+async function getSince(startTime) {
+  if (typeof startTime !== "number" || !Number.isFinite(startTime)) {
+    throw new RangeError("startTime must be a finite number");
+  }
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("decisions", "readonly");
+    const index = tx.objectStore("decisions").index("savedAt");
+    const request = index.getAll(IDBKeyRange.lowerBound(startTime));
+    tx.oncomplete = () => resolve(request.result);
+    tx.onerror = () => reject(tx.error || request.error || new Error("Could not read decisions"));
+    tx.onabort = () => reject(tx.error || new Error("Decisions read was aborted"));
   });
 }
 
@@ -112,7 +134,7 @@ async function deleteOlderThan(maxAgeMs) {
   });
 }
 
-const decisionStore = Object.freeze({ get, save, deleteOlderThan });
+const decisionStore = Object.freeze({ get, save, getSince, deleteOlderThan });
 globalThis.decisionStore = decisionStore;
 if (typeof module !== "undefined" && module.exports) {
   module.exports = decisionStore;
