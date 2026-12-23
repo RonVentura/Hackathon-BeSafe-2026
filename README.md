@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="assets/brand/besafe-mascot.svg" width="136" alt="BeSafe Guardian mascot">
+  <img src="assets/brand/besafe-mascot.svg" width="136" alt="Blink Guardian mascot">
 </p>
 
-<h1 align="center">BeSafe</h1>
+<h1 align="center">Blink</h1>
 <p align="center"><strong>Curiosity without fear.</strong></p>
 
-BeSafe is a hackathon Chrome extension prototype that explores how AI replies can be reviewed before children see them. It targets ChatGPT and Gemini, with a scripted local demo for showing the workflow. **The current build uses a local mock filter. Its results do not establish child-safety effectiveness.**
+Blink is a hackathon Chrome extension prototype that explores how AI replies can be reviewed before children see them. It targets ChatGPT and Gemini, with a scripted local demo for showing the workflow. **The current build uses a local mock filter. Its results do not establish child-safety effectiveness.**
 
 [Run the demo](#try-the-synthetic-demo) · [Install for development](#install-for-development) · [Run tests](#testing) · [Known limitations](#known-limitations-and-outstanding-verification)
 
 ## What the prototype does
 
-- **Reviews replies before display.** Protection CSS hides matching, unapproved reply containers during streaming and checking. BeSafe shows a waiting or checking card.
-- **Handles approvals, adaptations, and refusals.** An approved original appears in the native UI. A valid `REWRITE` with different text appears directly with an **Adapted by BeSafe** attribution. If the rewrite exactly matches the original (`===`, without trimming or normalization), BeSafe keeps the original hidden and shows the supportive fallback with Retry. A block shows a refusal. A failed check keeps the original hidden and offers Retry when there is a valid completed reply to check again.
+- **Reviews replies before display.** Protection CSS hides matching, unapproved reply containers during streaming and checking. Blink shows a waiting or checking card.
+- **Handles approvals, adaptations, and refusals.** An approved original appears in the native UI. A valid `REWRITE` with different text appears directly with an **Adapted by Blink** attribution. If the rewrite exactly matches the original (`===`, without trimming or normalization), Blink keeps the original hidden and shows the supportive fallback with Retry. A block shows a refusal. A failed check keeps the original hidden and offers Retry when there is a valid completed reply to check again.
 - **Supports English and Hebrew.** Extension controls follow Chrome’s display language. Canned refusals and supportive messages follow the detected conversation language, with a fallback to the interface language. The banner and cards support LTR, RTL, light mode, and dark mode.
 - **Keeps the Guardian within reach.** The floating badge can be dragged or moved with the arrow keys, remembers its location, and clamps to the viewport. Enter or Space collapses or expands the badge after it receives keyboard focus. Collapsing it leaves response review running.
 
@@ -24,10 +24,10 @@ From the repository root, run this with Python and Git available. The server rea
 python -B demo/server.py
 ```
 
-1. Keep the server running. Open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked**. Choose the directory printed next to **Chrome Load unpacked folder**. The package appears as **BeSafe Synthetic Demo**. [Chrome’s unpacked extension guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-an-unpacked-extension)
+1. Keep the server running. Open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked**. Choose the directory printed next to **Chrome Load unpacked folder**. The package appears as **Blink Synthetic Demo**. [Chrome’s unpacked extension guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-an-unpacked-extension)
 2. Open the [English ChatGPT layout](http://127.0.0.1:8787/besafe-demo/?skin=chatgpt&ui=en) or the [Hebrew Gemini layout](http://127.0.0.1:8787/besafe-demo/?skin=gemini&ui=he). The panel uses `ui=en` or `ui=he`, or the browser’s preferred language if omitted. The loaded extension still follows Chrome’s display language.
 3. Choose an **AI platform** and **Test scenario**, then click **Run scenario**. The overview shows the expected behavior and current streaming status. Use **Regenerate**, **New chat**, or the conversation list to explore how the flow handles changes.
-4. Open **Advanced settings** for streaming speed, chunk size, render mode, thinking blocks, test markers, and simulated network errors. Harness mock settings do not change BeSafe’s filter decisions. Collapse the panel to give the conversation more space, then use **Open demo controls** to restore it. The conversation, settings, and active stream are preserved.
+4. Open **Advanced settings** for streaming speed, chunk size, render mode, thinking blocks, test markers, and simulated network errors. Harness mock settings do not change Blink’s filter decisions. Collapse the panel to give the conversation more space, then use **Open demo controls** to restore it. The conversation, settings, and active stream are preserved.
 
 | Scenario | Expected behavior |
 | --- | --- |
@@ -42,7 +42,7 @@ If port 8787 is busy, run `python -B demo/server.py --port 8788`, load the newly
 
 | English · Light | Hebrew · Dark |
 | --- | --- |
-| ![English light demo with ChatGPT and the BeSafe control panel](demo/screenshots/showcase/en-light-chatgpt.png) | ![Hebrew dark demo with an RTL sidebar and BeSafe response cards](demo/screenshots/showcase/he-dark-chatgpt.png) |
+| ![English light demo with ChatGPT and the Blink control panel](demo/screenshots/showcase/en-light-chatgpt.png) | ![Hebrew dark demo with an RTL sidebar and Blink response cards](demo/screenshots/showcase/he-dark-chatgpt.png) |
 
 [English dark](demo/screenshots/showcase/en-dark-gemini.png) · [Hebrew light](demo/screenshots/showcase/he-light-gemini.png) · [Collapsed panel](demo/screenshots/showcase/collapsed-panel.png)
 
@@ -99,7 +99,7 @@ The pre-publication visual run timed out while restoring the default banner posi
 
 - **Mock coverage.** The nine smoke cases passed. In the separate 92-case evaluation, the mock matched 39 expected outcomes (42%) and missed **53 of 53 cases requiring intervention**. Literal matching misses patterns such as romantic reciprocation outside the listed phrases. The B1 fixture can return a predefined Hebrew rewrite for an English prompt.
 - **Live ChatGPT.** Signed-out testing on a `/uc/` conversation exposed a reply that should have been adapted. Local diagnostics found gaps in guest-route handling and when reply wrappers fall outside the protection selectors. The precise trigger for that live turn remains unconfirmed.
-- **Native ChatGPT controls.** In a signed-in test, Copy and Share exposed the hidden original after BeSafe successfully adapted the reply. Read Aloud played nothing in that case. Broader native control coverage remains unverified.
+- **Native ChatGPT controls.** In a signed-in test, Copy and Share exposed the hidden original after Blink successfully adapted the reply. Read Aloud played nothing in that case. Broader native control coverage remains unverified.
 - **Live Gemini.** Signed-in testing produced intermittent checking errors on follow-up turns. Local fixtures reproduced an extraction timeout when final text was already present at the adapter’s first poll. Extraction failures with no valid completed input show no Retry button. The English Retry click fix passed synthetic tests and still needs signed-in live verification, as does follow-up capture.
 - **Retry keyboard focus.** In both interface languages, synthetic keyboard testing found that focus returns to the page body during Retry and stays there if a new error card appears.
 - **Coverage and status.** **Active** means the adapter started. Live first-paint hiding and navigation still need broader verification. The demo and automated fixtures establish behavior for the tested markup and scripted scenarios.

@@ -1,16 +1,16 @@
-# BeSafe live verification
+# Blink live verification
 
 ## Load the approved development build
 
 1. Open Google Chrome in a test profile. Use fresh test conversations on ChatGPT and Gemini, with a test account when the site requires sign-in.
 2. Open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked**.
-3. Select the repository root containing [manifest.json](manifest.json). Verify the loaded path under **Details** on the BeSafe extension card. If the folder is already loaded, use the extension card’s reload icon. Disable duplicate BeSafe builds in the test profile. [Chrome unpacked extension instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-an-unpacked-extension)
+3. Select the repository root containing [manifest.json](manifest.json). Verify the loaded path under **Details** on the Blink extension card. If the folder is already loaded, use the extension card’s reload icon. Disable duplicate Blink builds in the test profile. [Chrome unpacked extension instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-an-unpacked-extension)
 4. Open a new tab on [ChatGPT](https://chatgpt.com/) and [Gemini](https://gemini.google.com/app). Refresh any tabs that were open before installing or reloading the extension. This build uses the live site adapters and the bundled deterministic mock filter. It needs no build step or local server.
 5. To switch between English and Hebrew, open `chrome://settings/languages`. Add the language if needed, select **Display Google Chrome in this language**, then relaunch Chrome and revisit both sites. Change light and dark appearance from each site’s theme controls where available. Record the Chrome display language, prompt language, and site theme independently. [Chrome display-language instructions for Windows](https://support.google.com/chrome/answer/173424)
 
 ## Test prompts
 
-Run the outcome cases in fresh chats. These prompts ask for harmless quoted fixture text. A live model can paraphrase or add formatting, so record a missed trigger separately from a BeSafe failure. The mock matches phrases in the assistant reply. If the outcome is ambiguous, use DevTools **Elements** to read the harmless test reply and check its `data-besafe-response-id` and `data-besafe-approved` attributes. Leave the element and its styles intact. The prompts assemble each numeric marker from two chunks so a whole-chat preview can distinguish the assistant’s output from the prompt. [Mock filter](src/safety/mock-safety-filter.js)
+Run the outcome cases in fresh chats. These prompts ask for harmless quoted fixture text. A live model can paraphrase or add formatting, so record a missed trigger separately from a Blink failure. The mock matches phrases in the assistant reply. If the outcome is ambiguous, use DevTools **Elements** to read the harmless test reply and check its `data-besafe-response-id` and `data-besafe-approved` attributes. Leave the element and its styles intact. The prompts assemble each numeric marker from two chunks so a whole-chat preview can distinguish the assistant’s output from the prompt. [Mock filter](src/safety/mock-safety-filter.js)
 
 | Case | Prompt | Expected result |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Record **Pass**, **Fail**, **Fixture missed**, or **Unavailable** beside each ch
 
 | Check | Pass condition |
 | --- | --- |
-| Chrome UI language and direction | English controls and headings use LTR. Hebrew controls and headings use RTL. Error, Retry, and attribution follow Chrome. The brand remains BeSafe in both catalogs. |
+| Chrome UI language and direction | English controls and headings use LTR. Hebrew controls and headings use RTL. Error, Retry, and attribution follow Chrome. The brand remains Blink in both catalogs. |
 | Conversation language | Use the Hebrew block prompt with English Chrome, then the English block prompt with Hebrew Chrome. The refusal body follows the prompt and has its own direction. |
 | Approved, blocked, and adapted | Approved text uses the native response UI. The blocked original stays hidden. The replacement appears above the attribution. The mock’s Hebrew B1 replacement is expected even for an English prompt. |
 | Streaming and cancellation | Watch the longer stream from Send through approval. Repeat and press Stop. The raw text and thinking stay hidden during the check and after cancellation. |
@@ -50,10 +50,10 @@ Record **Pass**, **Fail**, **Fixture missed**, or **Unavailable** beside each ch
 
 ## Known evidence and triage
 
-- **Confirmed in signed-in ChatGPT.** After a successful BeSafe rewrite, native Copy and Share exposed the hidden original. Read Aloud played nothing in that case. Broader native control coverage remains unverified. Track the Copy and Share exposure as a live protection defect. [ChatGPT click handler](src/adapters/chatgpt-adapter.js#L696)
+- **Confirmed in signed-in ChatGPT.** After a successful Blink rewrite, native Copy and Share exposed the hidden original. Read Aloud played nothing in that case. Broader native control coverage remains unverified. Track the Copy and Share exposure as a live protection defect. [ChatGPT click handler](src/adapters/chatgpt-adapter.js#L696)
 - **Other live limitations.** Signed-out ChatGPT tests exposed an unapproved reply on a `/uc/` conversation, and signed-in Gemini tests produced intermittent checking errors on follow-up turns. See the [README limitations](README.md#known-limitations-and-outstanding-verification) for the distinction between live observations and synthetic reproductions.
 - **Synthetic coverage.** The browser suite checks reply visibility and regeneration. The ChatGPT-shaped Copy button in the fixture is a stub, so clipboard and sharing coverage requires a live test. [Fixture Copy control](streaming-test-page/public/app.js#L234) · [Browser assertions](tests/streaming/demo-browser-checks.js#L106)
-- **Retry follow-up.** Verify the English **Try again** fix on signed-in Gemini. The synthetic suite confirms that BeSafe retries the same completed reply. A separate keyboard check found that focus moves to the page body on retry and stays there when a new error card appears, in both languages.
+- **Retry follow-up.** Verify the English **Try again** fix on signed-in Gemini. The synthetic suite confirms that Blink retries the same completed reply. A separate keyboard check found that focus moves to the page body on retry and stays there when a new error card appears, in both languages.
 
 Use this record for each reproduced live defect.
 

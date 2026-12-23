@@ -36,7 +36,7 @@ def build_extension(directory, port):
     filter_index = entry["js"].index("src/safety/remote-safety-filter.js")
     entry["js"][filter_index:filter_index + 1] = ["src/safety/mock-safety-filter.js", mock_alias]
     entry["css"] = [*entry["css"], "demo/protection.css"]
-    manifest["name"] = "BeSafe Synthetic Demo"
+    manifest["name"] = "Blink Synthetic Demo"
     manifest.pop("background", None)
     manifest.pop("host_permissions", None)
     manifest["content_scripts"] = [entry]
@@ -79,7 +79,7 @@ def make_server(port, extension, test_script=None, inject=False):
     ).replace(
         'href="/styles.css"', f'href="{DEMO_PATH}styles.css"'
     ).replace('src="/app.js"', f'src="{DEMO_PATH}app.js"').replace(
-        "<title>Streaming Test Page</title>", "<title>BeSafe Demo</title>", 1
+        "<title>Streaming Test Page</title>", "<title>Blink Demo</title>", 1
     )
     page, panels = re.subn(r'<aside class="panel" data-test-panel dir="rtl">.*?</aside>', lambda _: panel, page,
                            count=1, flags=re.DOTALL)

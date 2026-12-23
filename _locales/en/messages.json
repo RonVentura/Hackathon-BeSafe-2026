@@ -1,18 +1,18 @@
 {
-  "extension_name": { "message": "BeSafe" },
+  "extension_name": { "message": "Blink" },
   "brand_tagline": { "message": "Curiosity without fear." },
   "banner_active": { "message": "Active" },
   "banner_unavailable": { "message": "Unavailable" },
-  "banner_collapse": { "message": "Collapse BeSafe" },
-  "banner_expand": { "message": "Expand BeSafe" },
-  "banner_move_hint": { "message": "Drag BeSafe or use the arrow keys to move it." },
+  "banner_collapse": { "message": "Collapse Blink" },
+  "banner_expand": { "message": "Expand Blink" },
+  "banner_move_hint": { "message": "Drag Blink or use the arrow keys to move it." },
   "status_streaming_title": { "message": "Waiting for the reply…" },
   "status_checking_title": { "message": "Checking the reply…" },
   "status_rechecking_title": { "message": "Checking the replacement reply…" },
   "status_error_title": { "message": "We couldn’t check the reply right now" },
   "status_cancelled_title": { "message": "The reply was stopped" },
-  "replacement_refusal_title": { "message": "BeSafe couldn't display this reply" },
-  "replacement_adapted_title": { "message": "Adapted by BeSafe" },
+  "replacement_refusal_title": { "message": "Blink couldn't display this reply" },
+  "replacement_adapted_title": { "message": "Adapted by Blink" },
   "status_error_body": { "message": "The reply was kept hidden." },
   "status_error_retry_body": { "message": "The reply was kept hidden. You can try again in a moment." },
   "retry_button": { "message": "Try again" },
@@ -26,7 +26,7 @@
   },
   "safety_supportive_fallback_en": {
     "message": "I couldn’t find a suitable reply right now. If this worries you, you can talk to a trusted adult. You can also try again.",
-    "description": "Supportive message selected for an English conversation when BeSafe cannot show a suitable reply."
+    "description": "Supportive message selected for an English conversation when Blink cannot show a suitable reply."
   },
   "safety_supportive_fallback_he": {
     "message": "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.",

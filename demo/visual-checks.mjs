@@ -130,7 +130,7 @@ async function checkBanner(locale) {
   const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: ".besafe-banner-toggle" });
   const { nodes: [control] } = await send("Accessibility.getPartialAXTree", { nodeId });
   assert.equal(control.role.value, "button");
-  assert.equal(control.name.value, locale === "he" ? "כיווץ BeSafe" : "Collapse BeSafe");
+  assert.equal(control.name.value, locale === "he" ? "כיווץ Blink" : "Collapse Blink");
   assert.match(control.description.value, locale === "he" ? /פעיל/ : /Active/);
   assert.equal(control.properties.find(property => property.name === "expanded").value.value, true);
 
@@ -553,7 +553,7 @@ try {
     await evaluate(() => document.querySelector(".besafe-card-retry").focus());
     await key("Enter", 13);
     await until(() => evaluate(() => Boolean(document.querySelector(".besafe-card--checking"))), "Keyboard Retry did not recheck");
-    const checkingLabel = locale === "he" ? "BeSafe בודקת את התשובה…" : "BeSafe is checking the reply…";
+    const checkingLabel = locale === "he" ? "Blink בודקת את התשובה…" : "Blink is checking the reply…";
     assert.deepEqual(await comparisonText(), ["__mock_error__", checkingLabel, ""],
       "Retry retained the old filtered result or lost the completed original");
     await until(() => evaluate(() => Boolean(document.querySelector(".besafe-card--error button"))), "Retry did not settle");

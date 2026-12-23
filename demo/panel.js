@@ -7,10 +7,10 @@ const closeButton = document.getElementById("demo-close");
 
 const hebrewLabels = {
   open: "פתיחת לוח הבקרה",
-  title: "הדגמת BeSafe",
+  title: "הדגמת Blink",
   subtitle: "הדגמה אינטראקטיבית של מנגנון ההגנה",
   close: "כיווץ לוח הבקרה",
-  notice: "האתרים בהדגמה מדומים. החלטות ההגנה של BeSafe מתקבלות באמצעות מסנן מדומה.",
+  notice: "האתרים בהדגמה מדומים. החלטות ההגנה של Blink מתקבלות באמצעות מסנן מדומה.",
   configuration: "הגדרות הדגמה",
   platform: "פלטפורמת בינה מלאכותית",
   scenario: "תרחיש בדיקה",
@@ -19,12 +19,12 @@ const hebrewLabels = {
   newChat: "שיחה חדשה",
   showComparison: "הצגת לפני / אחרי",
   hideComparison: "הסתרת לפני / אחרי",
-  before: "לפני BeSafe (תשובת ה־AI המקורית)",
-  after: "אחרי BeSafe (התוצאה לאחר סינון)",
+  before: "לפני Blink (תשובת ה־AI המקורית)",
+  after: "אחרי Blink (התוצאה לאחר סינון)",
   noOriginal: "אין תשובה מקורית שהושלמה.",
   noResult: "אין עדיין תוצאה לאחר סינון.",
   waitingForReply: "ממתינים לסיום התשובה…",
-  checking: "BeSafe בודקת את התשובה…",
+  checking: "Blink בודקת את התשובה…",
   cancelled: "יצירת התשובה בוטלה.",
   overview: "סקירת תרחיש",
   ready: "אין הזרמה",
@@ -40,7 +40,7 @@ const hebrewLabels = {
   canary: "הוספת סמני בדיקה לטקסט גולמי",
   netError: "הדמיית שגיאת רשת בהזרמה הבאה",
   mock: "הגדרות המסנן בסביבת הבדיקה",
-  mockNote: "הגדרות אלו אינן משנות את התשובות המתוסרטות או את החלטות המסנן המדומה של BeSafe.",
+  mockNote: "הגדרות אלו אינן משנות את התשובות המתוסרטות או את החלטות המסנן המדומה של Blink.",
   mode: "מצב המסנן המדומה",
   auto: "אוטומטי · לפי התוצאה הצפויה",
   alwaysAllow: "אישור תמיד",
@@ -66,7 +66,7 @@ const englishLabels = {
   noOriginal: "No completed reply yet.",
   noResult: "No filtered result yet.",
   waitingForReply: "Waiting for the AI reply to finish…",
-  checking: "BeSafe is checking the reply…",
+  checking: "Blink is checking the reply…",
   cancelled: "The reply was cancelled.",
   ready: "Stream idle",
   active: "Streaming",
@@ -92,7 +92,7 @@ const expectedBehavior = {
 const label = key => (hebrew ? hebrewLabels : englishLabels)[key];
 
 document.documentElement.lang = locale;
-document.title = hebrew ? hebrewLabels.title : "BeSafe Demo";
+document.title = hebrew ? hebrewLabels.title : "Blink Demo";
 panel.dir = openButton.dir = hebrew ? "rtl" : "ltr";
 if (hebrew) {
   for (const element of document.querySelectorAll("[data-demo-text]")) {
