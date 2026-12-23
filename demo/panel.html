@@ -7,7 +7,7 @@
     data-demo-text="compare">Compare views</button>
 </header>
 <dialog id="demo-comparison" class="demo-comparison" aria-labelledby="demo-comparison-title"
-  data-retry-limits="{retry_limits}">
+  data-retry-limits="{retry_limits}" data-refusal-titles="{refusal_titles}">
   <div class="demo-comparison-header">
     <h2 id="demo-comparison-title" data-demo-text="comparisonTitle">Before / After Blink</h2>
     <button id="demo-comparison-close" type="button" autofocus data-demo-text="dismiss">Close</button>
@@ -34,7 +34,7 @@
       <h3 id="demo-banner-title" data-demo-text="afterBanner">After Blink — Banner Mode</h3>
       <p class="demo-view-mode" data-mode-label="banner"></p>
       <div id="demo-banner-result" class="demo-banner-result">
-        <p class="demo-preview-brand" hidden><img src="{demo_path}guardian.svg" alt="" width="24" height="21"> Blink</p>
+        <p class="demo-preview-brand" hidden><img src="{demo_path}guardian.svg" alt="" width="24" height="21"> <span class="demo-preview-brand-label">Blink</span></p>
         <p id="demo-banner-text" class="demo-compare-text" dir="auto"></p>
         <p id="demo-banner-retry" class="demo-preview-retry" data-demo-text="retry" hidden>Try again</p>
       </div>

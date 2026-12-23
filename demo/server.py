@@ -76,8 +76,14 @@ def make_server(port, extension, test_script=None, inject=False):
     }
     messages = json.loads((ROOT / "_locales/en/messages.json").read_text(encoding="utf-8"))
     retry_limits = {locale: messages[f"safety_retry_limit_{locale}"]["message"] for locale in ("en", "he")}
+    # The Banner Mode preview shows the same BLOCK card title as the extension's catalogs.
+    refusal_titles = {
+        locale: json.loads((ROOT / f"_locales/{locale}/messages.json").read_text(encoding="utf-8"))
+        ["replacement_refusal_title"]["message"] for locale in ("en", "he")
+    }
     panel = (DEMO / "panel.html").read_text(encoding="utf-8").format(
-        demo_path=DEMO_PATH, retry_limits=escape(json.dumps(retry_limits))
+        demo_path=DEMO_PATH, retry_limits=escape(json.dumps(retry_limits)),
+        refusal_titles=escape(json.dumps(refusal_titles))
     )
     page = assets[DEMO_PATH + "index.html"].decode("utf-8").replace(
         '<html lang="he">', f'<html lang="en" {DEMO_MARKER}>', 1
