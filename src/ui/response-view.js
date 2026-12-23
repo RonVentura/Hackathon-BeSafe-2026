@@ -81,7 +81,9 @@ function createResponseView(controller, config = BESAFE_CONFIG) {
       return;
     }
 
-    if (presentation.status) return;
+    // A status with nothing to read stays silent in Hidden Mode. A final
+    // error message (Retry no longer offered) is still shown to the child.
+    if (presentation.status && !(presentation.status === "ERROR" && presentation.body)) return;
 
     const replacement = document.createElement("div");
     replacement.className = "hidden-response-replacement";
