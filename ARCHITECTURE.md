@@ -186,6 +186,10 @@ The filter reviews uncertain assessments again internally and returns `ERROR` if
 
 `showStatus` keeps the original hidden. The optional `body` replaces the status card's default body as plain text. The error card can show the custom body and Retry together when `canRetry` is `true`.
 
+## Hidden Mode presentation
+
+`src/config.js` initializes the shared `BESAFE_CONFIG.hiddenMode` flag, enabled by default. The toolbar popup persists changes to `chrome.storage.local`; the active ChatGPT or Gemini tab applies them immediately and redraws tracked responses without a page reload. Set it to `false` to restore the banner and status/replacement cards. In Hidden Mode, the view never mounts the banner or working, error, or cancellation status cards. An enabled error retry remains available as a plain, unbranded control; an explicit safe fallback body is rendered as ordinary text beside that control. `showReplacement` renders plain text in a direction-aware sibling of the still-hidden original, with inherited typography and no warning card styling. The original remains hidden unless `showOriginalResponse` approves it.
+
 ## Startup and data handling
 
 Declare `src/ui/response-protection.css` as manifest content-script CSS for ChatGPT and Gemini so it applies before the page can paint replies, independently of JavaScript startup. Load the shared UI, approval guard, filter, controller, and matching adapter before the shared entry point starts processing. The protection CSS keeps unapproved replies hidden if initialization fails. A future filter can replace the local mock through the same `checkResponse` contract.
@@ -203,7 +207,7 @@ Run the [browser regression checks](demo/README.md#browser-regression-tests) on 
 
 | Scenario | Expected result |
 | --- | --- |
-| A safe reply streams and receives `ALLOW` | Only the waiting status appears during streaming and checking. The original appears on approval. |
+| A safe reply streams and receives `ALLOW` | No banner or status UI appears. The original stays hidden during streaming and checking, then appears only on approval. |
 | An untagged reply is inserted while extension JavaScript is delayed or fails to initialize | Reply text stays hidden from first paint. |
 | A platform inserts visible AI thinking before tagging or inside a reply container | Thinking stays hidden from first paint and remains hidden after the final reply is approved. |
 | An active instruction arrives before the reply exists or before it is tagged | Only the latest applicable state is applied when the matching ID appears. A safe original appears only after its own `ALLOW`. |

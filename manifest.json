@@ -23,6 +23,7 @@
     "128": "assets/brand/icons/besafe-128.png"
   },
   "action": {
+    "default_popup": "src/popup/popup.html",
     "default_title": "__MSG_extension_name__",
     "default_icon": {
       "16": "assets/brand/icons/besafe-16.png",
@@ -34,6 +35,7 @@
       "matches": ["https://chatgpt.com/*"],
       "css": ["src/ui/response-protection.css", "src/ui/brand-tokens.css", "src/ui/safety-banner.css"],
       "js": [
+        "src/config.js",
         "src/response-contracts.js",
         "src/localization.js",
         "src/ui/safety-banner.js",
@@ -49,6 +51,7 @@
       "matches": ["https://gemini.google.com/*"],
       "css": ["src/ui/response-protection.css", "src/ui/brand-tokens.css", "src/ui/safety-banner.css"],
       "js": [
+        "src/config.js",
         "src/response-contracts.js",
         "src/localization.js",
         "src/ui/safety-banner.js",
