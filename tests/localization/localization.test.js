@@ -26,7 +26,7 @@ test("the manifest uses the approved branding and loads both catalogs before con
   assert.deepEqual(Object.keys(catalogs.he).sort(),
     Object.keys(catalogs.en).filter(key => !explicitKeys.includes(key)).sort());
   for (const catalog of Object.values(catalogs)) {
-    assert.equal(catalog.extension_name.message, "BeSafe");
+    assert.equal(catalog.extension_name.message, "Blink");
     assert.equal(catalog.brand_tagline.message, "Curiosity without fear.");
     for (const [key, entry] of Object.entries(catalog)) {
       assert.match(key, /^[a-z0-9_]+$/);

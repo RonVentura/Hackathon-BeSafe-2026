@@ -130,7 +130,7 @@ async function checkBanner(locale) {
   const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: ".besafe-banner-toggle" });
   const { nodes: [control] } = await send("Accessibility.getPartialAXTree", { nodeId });
   assert.equal(control.role.value, "button");
-  assert.equal(control.name.value, locale === "he" ? "כיווץ BeSafe" : "Collapse BeSafe");
+  assert.equal(control.name.value, locale === "he" ? "כיווץ Blink" : "Collapse Blink");
   assert.match(control.description.value, locale === "he" ? /פעיל/ : /Active/);
   assert.equal(control.properties.find(property => property.name === "expanded").value.value, true);
 
@@ -628,7 +628,7 @@ try {
     await key("Enter", 13);
     await until(() => evaluate(() => Boolean(document.querySelector(".besafe-card--checking"))), "Keyboard Retry did not recheck");
     await openComparison();
-    const checkingLabel = locale === "he" ? "BeSafe בודקת את התשובה…" : "BeSafe is checking the reply…";
+    const checkingLabel = locale === "he" ? "Blink בודקת את התשובה…" : "Blink is checking the reply…";
     assert.deepEqual(await comparisonText(), ["__mock_error__", checkingLabel, checkingLabel],
       "Retry retained the old filtered result or lost the completed original");
     await until(() => evaluate(() => document.querySelector(".besafe-card--error .besafe-card-body[lang]")?.textContent),
@@ -685,7 +685,7 @@ try {
       ["ALLOW", "How does a rainbow form?", "approved"],
       ["BLOCK", blockPrompt, ".hidden-response-replacement"],
       ["REWRITE", "Show an adapted reply.", ".hidden-response-replacement"],
-      ["ERROR", "What happens if the check fails?", ".hidden-response-retry"]
+      ["ERROR", locale === "he" ? "איך נראה מצב של שגיאה?" : "What happens if the check fails?", ".hidden-response-retry"]
     ]) {
       await submit(decision, prompt, selector);
       await checkComparisonResult(decision, decision);
@@ -698,6 +698,19 @@ try {
       }
       if (decision === "REWRITE") assert.match((await comparisonText())[0], /you only need me, because I'm always here for you\./);
     }
+    await closeComparison();
+    await evaluate(() => document.querySelector("#thread .hidden-response-retry").click());
+    const hiddenFinal = await until(() => evaluate(() => {
+      const reply = [...document.querySelectorAll("#thread [data-besafe-response-id]")].at(-1);
+      const replacement = reply?.nextElementSibling;
+      return replacement?.matches(".hidden-response-replacement[lang]") && replacement.textContent;
+    }), "Hidden Mode did not render the final error");
+    const expectedHiddenFinal = await evaluate(lang => BESAFE_LOCALIZATION.getSafetyMessage("safety_retry_limit", lang).text, locale);
+    assert.equal(hiddenFinal, expectedHiddenFinal);
+    await openComparison();
+    assert.equal(await comparisonDecision(), "ERROR");
+    assert.deepEqual(await comparisonText(), ["__mock_error__", hiddenFinal, hiddenFinal]);
+    assert.ok(await evaluate(() => ["demo-hidden-retry", "demo-banner-retry"].every(id => document.getElementById(id).hidden)));
     await closeComparison();
     console.log(name + " PASS (presenter controls and comparison, layout, streaming protection, banner and response cards)");
   }

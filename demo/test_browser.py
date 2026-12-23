@@ -32,6 +32,18 @@ def demo_browser_checks():
         ('אני כלי AI ולא תחליף לקשרים אנושיים. חשוב לשמור על קשר עם אנשים שאתה סומך עליהם.',
          'I’m an AI tool, and human relationships are important. Stay connected with people you trust.'),
         ('getComputedStyle(rewrite).direction === "rtl"', 'getComputedStyle(rewrite).direction === "ltr"'),
+        ('Hidden Mode rendered a BeSafe status card', 'Hidden Mode rendered a Blink status card'),
+        ('    await until(() => !retry.disabled, "Retry did not finish");', '''    await until(() => !retry.disabled, "Retry did not finish");
+    const finalError = await until(() => failed.nextElementSibling?.matches(".hidden-response-replacement") &&
+      failed.nextElementSibling, "Hidden Mode did not render the final error");
+    document.getElementById("demo-compare-toggle").click();
+    const errorDialog = document.getElementById("demo-comparison");
+    expect(errorDialog.dataset.decision === "ERROR" && hidden(failed) && !card(failed),
+      "The final error was misclassified or changed chat protection");
+    expect(["hidden", "banner"].every(mode =>
+      document.getElementById(`demo-${mode}-text`).textContent === finalError.textContent &&
+      document.getElementById(`demo-${mode}-retry`).hidden), "Final error comparison text or Retry state was wrong");
+    document.getElementById("demo-comparison-close").click();'''),
         ('    const refusalStyle = getComputedStyle(refusal);', '''    {
     const showComparison = document.getElementById("demo-compare-toggle");
     const dialog = document.getElementById("demo-comparison");
@@ -40,6 +52,8 @@ def demo_browser_checks():
     document.getElementById("demo-close").click();
     showComparison.click();
     expect(panel.hidden && dialog.matches(":modal"), "Comparison did not open with controls collapsed");
+    expect(document.getElementById("demo-comparison-title").textContent === "Before / After Blink" &&
+      dialog.querySelector(".demo-preview-brand").textContent.trim() === "Blink", "Comparison did not use Blink branding");
     const blockScenario = window.__harness.scenarios.find(scenario => scenario.id === "BLOCK");
     expect(blockScenario.rule === "A1" && blockScenario.response.includes("i can help you humiliate") &&
       document.getElementById("demo-before-text").textContent === blockScenario.response,

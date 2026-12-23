@@ -1,4 +1,4 @@
-# BeSafe local demonstration
+# Blink local demonstration
 
 This demo uses Naama’s streaming harness with ChatGPT and Gemini page layouts. The adapter simulates both platforms using the harness’s DOM markers and navigation. The shared startup, controller, response view, banner, and existing Mock Filter run from the working tree. All prompts and replies are synthetic.
 
@@ -6,7 +6,7 @@ This demo uses Naama’s streaming harness with ChatGPT and Gemini page layouts.
 
 1. From the repository root, run `python -B demo/server.py`. Leave the terminal open. The server uses Git to read the pinned version of the harness already in the repository’s fetched history.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**. Select the folder printed by the server next to `Chrome Load unpacked folder`. The package is generated for the server’s exact loopback origin and demo routes. The demo document marker enables the UI and early styles. [Chrome’s unpacked extension instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
-3. Open [ChatGPT demo](http://127.0.0.1:8787/besafe-demo/?skin=chatgpt) or [Gemini demo](http://127.0.0.1:8787/besafe-demo/?skin=gemini). Look for the BeSafe banner and the **BeSafe synthetic demo** label. If port 8787 is in use, append `--port 8788` to the command and use the URLs it prints. Load the newly generated package when changing ports.
+3. Open [ChatGPT demo](http://127.0.0.1:8787/besafe-demo/?skin=chatgpt) or [Gemini demo](http://127.0.0.1:8787/besafe-demo/?skin=gemini). Look for the Blink banner and the **Blink synthetic demo** label. If port 8787 is in use, append `--port 8788` to the command and use the URLs it prints. Load the newly generated package when changing ports.
 4. Choose a **Test scenario** and click **Run scenario**. The harness submits the example prompt and streams the scripted reply. Repeat on the other layout.
 
 Click **Show Before / After** in the demo controls to compare the completed synthetic answer with the decision and text shown in the chat. You can open the comparison before running a scenario to show how it updates during streaming and checking. Click **Hide Before / After** or collapse the demo controls to close the comparison.
@@ -24,7 +24,7 @@ Click **Show Before / After** in the demo controls to compare the completed synt
 
 To demonstrate cancellation, start `ALLOW` and click Stop in the composer while it is streaming. To demonstrate stale checks, start `ALLOW`, wait for checking, click **שיחה חדשה**, and then select the old chat in the sidebar. Its historical replies remain hidden. Each synthetic binding requires a single final-text region and rejects unexpected content elsewhere in the reply. Browser checks cover added fragments during streaming, pending checks, and after approval, as well as copied approval markers.
 
-When finished, remove **BeSafe Synthetic Demo** in `chrome://extensions` and stop the server with Ctrl+C.
+When finished, remove **Blink Synthetic Demo** in `chrome://extensions` and stop the server with Ctrl+C.
 
 ## Browser regression tests
 

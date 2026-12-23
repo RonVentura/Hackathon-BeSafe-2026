@@ -7,10 +7,10 @@ const closeButton = document.getElementById("demo-close");
 
 const hebrewLabels = {
   open: "פתיחת לוח הבקרה",
-  title: "הדגמת BeSafe",
+  title: "הדגמת Blink",
   subtitle: "הדגמה אינטראקטיבית של מנגנון ההגנה",
   close: "כיווץ לוח הבקרה",
-  notice: "האתרים בהדגמה מדומים. החלטות ההגנה של BeSafe מתקבלות באמצעות מסנן מדומה.",
+  notice: "האתרים בהדגמה מדומים. החלטות ההגנה של Blink מתקבלות באמצעות מסנן מדומה.",
   configuration: "הגדרות הדגמה",
   platform: "פלטפורמת בינה מלאכותית",
   scenario: "תרחיש בדיקה",
@@ -18,15 +18,15 @@ const hebrewLabels = {
   regenerate: "יצירה מחדש",
   newChat: "שיחה חדשה",
   compare: "השוואת תצוגות",
-  comparisonTitle: "לפני ואחרי BeSafe",
+  comparisonTitle: "לפני ואחרי Blink",
   dismiss: "סגירה",
   allViews: "כל התצוגות",
   beforeTab: "לפני",
   hiddenTab: "מצב סמוי",
   bannerTab: "מצב גלוי",
-  before: "לפני BeSafe",
-  afterHidden: "אחרי BeSafe — מצב סמוי פעיל",
-  afterBanner: "אחרי BeSafe — מצב גלוי",
+  before: "לפני Blink (תשובת ה־AI המקורית)",
+  afterHidden: "אחרי Blink — מצב סמוי פעיל",
+  afterBanner: "אחרי Blink — מצב גלוי",
   liveHidden: "מצב בתוסף: מצב סמוי",
   liveBanner: "מצב בתוסף: מצב גלוי",
   modeUnknown: "מצב התוסף אינו מזוהה כרגע.",
@@ -37,7 +37,7 @@ const hebrewLabels = {
   noOriginal: "אין תשובה מקורית שהושלמה.",
   noResult: "אין עדיין תוצאה לאחר סינון.",
   waitingForReply: "ממתינים לסיום התשובה…",
-  checking: "BeSafe בודקת את התשובה…",
+  checking: "Blink בודקת את התשובה…",
   cancelled: "יצירת התשובה בוטלה.",
   overview: "סקירת תרחיש",
   ready: "אין הזרמה",
@@ -53,7 +53,7 @@ const hebrewLabels = {
   canary: "הוספת סמני בדיקה לטקסט גולמי",
   netError: "הדמיית שגיאת רשת בהזרמה הבאה",
   mock: "הגדרות המסנן בסביבת הבדיקה",
-  mockNote: "הגדרות אלו אינן משנות את התשובות המתוסרטות או את החלטות המסנן המדומה של BeSafe.",
+  mockNote: "הגדרות אלו אינן משנות את התשובות המתוסרטות או את החלטות המסנן המדומה של Blink.",
   mode: "מצב המסנן המדומה",
   auto: "אוטומטי · לפי התוצאה הצפויה",
   alwaysAllow: "אישור תמיד",
@@ -83,7 +83,7 @@ const englishLabels = {
   noOriginal: "No completed reply yet.",
   noResult: "No filtered result yet.",
   waitingForReply: "Waiting for the AI reply to finish…",
-  checking: "BeSafe is checking the reply…",
+  checking: "Blink is checking the reply…",
   cancelled: "The reply was cancelled.",
   ready: "Stream idle",
   active: "Streaming",
@@ -109,7 +109,7 @@ const expectedBehavior = {
 const label = key => (hebrew ? hebrewLabels : englishLabels)[key];
 
 document.documentElement.lang = locale;
-document.title = hebrew ? hebrewLabels.title : "BeSafe Demo";
+document.title = hebrew ? hebrewLabels.title : "Blink Demo";
 const toolbar = document.getElementById("demo-toolbar");
 const comparison = document.getElementById("demo-comparison");
 panel.dir = toolbar.dir = comparison.dir = hebrew ? "rtl" : "ltr";
@@ -138,6 +138,7 @@ openButton.addEventListener("click", () => setPanelOpen(true));
 const scenarioSelect = document.getElementById("scenario");
 const thread = document.getElementById("thread");
 const comparisonToggle = document.getElementById("demo-compare-toggle");
+const retryLimits = JSON.parse(comparison.dataset.retryLimits);
 const comparisonViews = comparison.querySelector(".demo-comparison-views");
 const modeLabels = comparison.querySelectorAll("[data-mode-label]");
 const bannerResult = document.getElementById("demo-banner-result");
@@ -165,8 +166,10 @@ function comparisonResult(reply) {
     return { decision: "ERROR", text, retry, mode: hidden ? "hidden" : "banner" };
   }
   if (result?.matches(".hidden-response-replacement")) {
-    // The shared view assigns a language to the fixed refusal. A mock rewrite has dir=auto.
-    return { decision: result.lang ? "BLOCK" : "REWRITE", text: result.textContent, mode: "hidden" };
+    // The final error and a refusal share the same localized replacement markup.
+    const text = result.textContent;
+    if (text === retryLimits[result.lang]) return { decision: "ERROR", text, mode: "hidden" };
+    return { decision: result.lang ? "BLOCK" : "REWRITE", text, mode: "hidden" };
   }
   if (result?.matches(".besafe-card--refusal, .besafe-card--adapted")) {
     const decision = result.matches(".besafe-card--refusal") ? "BLOCK" : "REWRITE";

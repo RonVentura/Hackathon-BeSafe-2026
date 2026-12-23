@@ -237,7 +237,7 @@ test("stored, changed, and messaged modes update the live response view", () => 
   });
   assert.equal(config.hiddenMode, false);
   assert.deepEqual(appliedModes, [false, true, false]);
-  assert.deepEqual(response, { ok: true });
+  assert.deepEqual({ ...response }, { ok: true });
 });
 
 test("startup invalidates pending work if adapter initialization throws", () => {

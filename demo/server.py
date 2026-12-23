@@ -1,6 +1,7 @@
 """Run the local demo without installing Node packages or changing the release manifest."""
 
 import argparse
+from html import escape
 import json
 import math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,7 +37,7 @@ def build_extension(directory, port):
     filter_index = entry["js"].index("src/safety/remote-safety-filter.js")
     entry["js"][filter_index:filter_index + 1] = ["src/safety/mock-safety-filter.js", mock_alias]
     entry["css"] = [*entry["css"], "demo/protection.css"]
-    manifest["name"] = "BeSafe Synthetic Demo"
+    manifest["name"] = "Blink Synthetic Demo"
     manifest.pop("background", None)
     manifest.pop("host_permissions", None)
     manifest["content_scripts"] = [entry]
@@ -73,13 +74,17 @@ def make_server(port, extension, test_script=None, inject=False):
         )
         for name in ("index.html", "app.js", "styles.css")
     }
-    panel = (DEMO / "panel.html").read_text(encoding="utf-8").format(demo_path=DEMO_PATH)
+    messages = json.loads((ROOT / "_locales/en/messages.json").read_text(encoding="utf-8"))
+    retry_limits = {locale: messages[f"safety_retry_limit_{locale}"]["message"] for locale in ("en", "he")}
+    panel = (DEMO / "panel.html").read_text(encoding="utf-8").format(
+        demo_path=DEMO_PATH, retry_limits=escape(json.dumps(retry_limits))
+    )
     page = assets[DEMO_PATH + "index.html"].decode("utf-8").replace(
         '<html lang="he">', f'<html lang="en" {DEMO_MARKER}>', 1
     ).replace(
         'href="/styles.css"', f'href="{DEMO_PATH}styles.css"'
     ).replace('src="/app.js"', f'src="{DEMO_PATH}app.js"').replace(
-        "<title>Streaming Test Page</title>", "<title>BeSafe Demo</title>", 1
+        "<title>Streaming Test Page</title>", "<title>Blink Demo</title>", 1
     )
     page, panels = re.subn(r'<aside class="panel" data-test-panel dir="rtl">.*?</aside>', lambda _: panel, page,
                            count=1, flags=re.DOTALL)
