@@ -453,7 +453,12 @@ function startGeminiAdapter(controller, initialToken) {
             return work.retryTarget;
         }
 
-        return getLatestResponse(root);
+        const reply = getLatestResponse(root);
+        if (!work.retryTarget && reply?.hasAttribute(ID_ATTRIBUTE) &&
+            reply.getAttribute(ID_ATTRIBUTE) !== work.id) {
+            return null;
+        }
+        return reply;
     }
 
     function tagReply(work, reply) {
@@ -772,7 +777,8 @@ function startGeminiAdapter(controller, initialToken) {
         const now = Date.now();
 
         if (streaming && !wasStreaming && !active) {
-            startResponse(getLatestResponse(getConversationRoot()));
+            // Stop can appear before Gemini mounts the next turn.
+            startResponse();
         }
 
         wasStreaming = streaming;
