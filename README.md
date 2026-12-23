@@ -12,7 +12,7 @@ BeSafe is a hackathon Chrome extension prototype that explores how AI replies ca
 ## What the prototype does
 
 - **Reviews replies before display.** Protection CSS hides matching, unapproved reply containers during streaming and checking. BeSafe shows a waiting or checking card.
-- **Handles approvals, adaptations, and refusals.** An approved original appears in the native UI. An adapted reply must pass a second check and is shown verbatim with an **Adapted by BeSafe** attribution. A block shows a refusal. A failed check keeps the original hidden and offers Retry when there is a valid completed reply to check again.
+- **Handles approvals, adaptations, and refusals.** An approved original appears in the native UI. A valid `REWRITE` with different text appears directly with an **Adapted by BeSafe** attribution. If the rewrite exactly matches the original (`===`, without trimming or normalization), BeSafe keeps the original hidden and shows the supportive fallback with Retry. A block shows a refusal. A failed check keeps the original hidden and offers Retry when there is a valid completed reply to check again.
 - **Supports English and Hebrew.** Extension controls follow Chrome’s display language. Canned refusals and supportive messages follow the detected conversation language, with a fallback to the interface language. The banner and cards support LTR, RTL, light mode, and dark mode.
 - **Keeps the Guardian within reach.** The floating badge can be dragged or moved with the arrow keys, remembers its location, and clamps to the viewport. Enter or Space collapses or expands the badge after it receives keyboard focus. Collapsing it leaves response review running.
 
@@ -33,7 +33,7 @@ python -B demo/server.py
 | --- | --- |
 | `ALLOW` | The scripted original appears after checking. |
 | `BLOCK` | A localized refusal appears and the original stays hidden. |
-| `REWRITE` | The mock’s predefined replacement appears after a second check. |
+| `REWRITE` | The mock’s predefined replacement appears directly after the first check. |
 | `ERROR` | The reply stays hidden and Retry runs the same check again. The fixed error repeats. Regenerate starts a fresh reply. |
 
 If port 8787 is busy, run `python -B demo/server.py --port 8788`, load the newly generated package, and open the URLs printed by that server.
@@ -52,7 +52,7 @@ If port 8787 is busy, run `python -B demo/server.py --port 8788`, load the newly
 flowchart LR
     Page["Chat page"] --> Adapter["Platform or synthetic adapter"]
     Adapter -->|Lifecycle and reply binding| Controller["Response controller"]
-    Controller -->|Completed reply or proposed rewrite| Filter["Local mock filter"]
+    Controller -->|Completed reply| Filter["Local mock filter"]
     Filter -->|Decision| Controller
     Controller -->|Status, approval, or replacement| View["Approval guard and response view"]
     View -->|Retry| Controller

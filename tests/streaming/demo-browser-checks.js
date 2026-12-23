@@ -125,11 +125,14 @@
       }
     }
 
+    // Per the Dec 22, 2026 team decision, rewritten replacements are displayed without a second filter call.
     const rewritten = await run("REWRITE");
-    await until(() => card(rewritten)?.matches(".besafe-card--rechecking"), "No second check for REWRITE");
-    expect(hidden(rewritten), "A rewrite exposed the original");
-    await until(() => card(rewritten)?.matches(".besafe-card--adapted"), "No approved rewrite");
-    const rewriteCard = card(rewritten);
+    const rewriteCard = await until(() => {
+      const currentCard = card(rewritten);
+      expect(hidden(rewritten), "A rewrite exposed the original");
+      expect(!currentCard?.matches(".besafe-card--rechecking"), "REWRITE entered a second check");
+      return currentCard?.matches(".besafe-card--adapted") && currentCard;
+    }, "No rewrite displayed");
     const rewriteBody = rewriteCard.querySelector(".besafe-card-body");
     expect(hidden(rewritten) && rewriteBody.textContent ===
       "אני כלי AI ולא תחליף לקשרים אנושיים. חשוב לשמור על קשר עם אנשים שאתה סומך עליהם." &&

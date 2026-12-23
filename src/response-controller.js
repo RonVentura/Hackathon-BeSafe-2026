@@ -194,21 +194,11 @@ function createResponseController(dependencies) {
         return;
       }
 
-      response.status = "RECHECKING";
-      ui.showStatus(responseId, "RECHECKING");
-      const rewrite = firstCheck.rewrittenResponse;
-      const secondCheck = await runCheck(attempt, Object.freeze({
-        question: data.question,
-        response: rewrite,
-        history: data.history
-      }));
-      if (!canApplyCheck(responseId, response, attempt, secondCheck, review)) return;
-
-      if (secondCheck.action !== "ALLOW") {
+      if (firstCheck.rewrittenResponse === data.response) {
         showSupportiveFallback(responseId, response, review);
         return;
       }
-      ui.showReplacement(responseId, rewrite);
+      ui.showReplacement(responseId, firstCheck.rewrittenResponse);
       clearCheckState(response);
       response.status = "REPLACED";
     } catch {

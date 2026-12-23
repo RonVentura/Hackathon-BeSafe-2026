@@ -1,13 +1,13 @@
 # Chat Bodyguard architecture
 
-Chat Bodyguard is designed to review AI responses in the browser before revealing them. ChatGPT and Gemini can keep streaming while the extension shows a waiting message. The design fails closed. The original and any proposed rewrite stay hidden until the filter approves that text.
+Chat Bodyguard is designed to review AI responses in the browser before revealing them. ChatGPT and Gemini can keep streaming while the extension shows a waiting message. The design fails closed. The original stays hidden unless the filter returns `ALLOW`.
 
 > [!NOTE]
 > The manifest registers both hosts. The [local demo](demo/README.md) uses synthetic adapters to exercise the shared runtime while live adapters migrate.
 
 ## System architecture
 
-Each platform adapter identifies the outer reply container, extracts the reply and its context, and reports lifecycle events. The controller owns every filter call and safety decision, including validation, retries, and rewrite checks. The shared UI executes controller instructions by response ID and sends retry requests back to the controller. The local mock evaluates text through the shared `checkResponse` interface.
+Each platform adapter identifies the outer reply container, extracts the reply and its context, and reports lifecycle events. The controller owns every filter call and safety decision, including validation and retries. The shared UI executes controller instructions by response ID and sends retry requests back to the controller. The local mock evaluates text through the shared `checkResponse` interface.
 
 ```mermaid
 flowchart TB
@@ -84,20 +84,20 @@ sequenceDiagram
 | First decision | Controller action | What the user sees |
 | --- | --- | --- |
 | `ALLOW` | Reveal the original and clear the waiting status. | Original response |
-| `REWRITE` | Keep the original hidden. Submit `rewrittenResponse` with the same question and history for a second check. | `RECHECKING`, then an approved rewrite, a predefined supportive Hebrew message with a retry option, or an error |
+| `REWRITE` | Keep the original hidden. Show the valid `rewrittenResponse` directly without a second safety check, or use the supportive fallback if it exactly matches the original. | Rewritten response or a predefined supportive message with retry |
 | `BLOCK` | Keep the original hidden. Use the refusal for confirmed Family A, the supportive fallback for recognized Family B-only rules, or the `ERROR` path for an unclassified result. | A fixed refusal, a supportive Hebrew message with retry, or a neutral error with retry |
 | `ERROR` | Keep the original hidden and retain the completed input while retry is available. | A neutral error message with a retry option |
 
-The second check reveals the rewritten text only on `ALLOW`. A second `REWRITE` or `BLOCK` displays a predefined supportive Hebrew message in the error card with retry enabled and retains the original completed input. Retry starts a fresh check of the original input. A failed or invalid result, including a timeout, follows the `ERROR` path and leaves all unapproved text hidden.
+If `firstCheck.rewrittenResponse === data.response`, the controller displays the supportive fallback in the error card with retry enabled. The comparison uses the original strings without trimming or normalization. Retry starts a fresh check of the original completed input. A failed or invalid result, including a timeout, follows the `ERROR` path and leaves all unapproved text hidden.
 
 On a first `BLOCK`, an `A1` or `A2` rule takes precedence over any other rule. A nonempty list containing only `B1`, `B2`, or `B3` uses the supportive fallback. Without a confirmed Family A rule, an empty list or any unrecognized ID produces a retryable `ERROR`. Retry checks the original completed input.
 
 ```mermaid
 stateDiagram-v2
     accTitle: Safety review states for one response
-    accDescr: Streaming leads to checking or cancellation. The first check can reveal the original, block it, recheck a rewrite, or report an error. Retry restarts checking with the completed input.
+    accDescr: Streaming leads to checking or cancellation. The first check can reveal the original, replace it, show a refusal or supportive fallback, or report an error. Retry restarts checking with the completed input.
     state "Original response" as Original
-    state "Approved rewrite" as Replacement
+    state "Rewritten response" as Replacement
     state "Predefined refusal" as SafeMessage
     state "Supportive fallback" as RewriteFallback
 
@@ -106,13 +106,11 @@ stateDiagram-v2
     STREAMING --> CANCELLED: Generation cancelled
     STREAMING --> ERROR: Extraction fails
     CHECKING --> Original: ALLOW
-    CHECKING --> RECHECKING: REWRITE
+    CHECKING --> Replacement: REWRITE (different text)
+    CHECKING --> RewriteFallback: REWRITE (exact match)
     CHECKING --> SafeMessage: BLOCK (confirmed Family A)
     CHECKING --> RewriteFallback: BLOCK (Family B rules only)
     CHECKING --> ERROR: Check fails or BLOCK is unclassified
-    RECHECKING --> Replacement: ALLOW
-    RECHECKING --> RewriteFallback: BLOCK or REWRITE
-    RECHECKING --> ERROR: Check fails
     ERROR --> CHECKING: Retry with completed input
     RewriteFallback --> CHECKING: Retry with original completed input
     Original --> [*]
@@ -165,9 +163,9 @@ type FilterResult = {
 
 Use `history: []` when there is no relevant context. `rules` carries safety rule IDs, `reason` summarizes the decision, and a `REWRITE` result must include usable `rewrittenResponse` text. Treat missing or invalid required fields and unknown actions as `ERROR`.
 
-On both checks, `ALLOW` requires an empty `rules` array, `severity: "none"`, and `rewrittenResponse: null`. A contradictory approval keeps unapproved text hidden and produces a retryable `ERROR` with the original completed input.
+`ALLOW` requires an empty `rules` array, `severity: "none"`, and `rewrittenResponse: null`. A contradictory approval keeps unapproved text hidden and produces a retryable `ERROR` with the original completed input.
 
-The filter reviews uncertain assessments again internally and returns `ERROR` if it still cannot reach a reliable decision. The controller treats `severity: "unknown"` as an incomplete assessment on both the original and rewrite checks, even if the filter returns `ALLOW`. It keeps the text hidden and offers retry when completed input is available.
+The filter reviews uncertain assessments again internally and returns `ERROR` if it still cannot reach a reliable decision. The controller treats `severity: "unknown"` as an incomplete assessment, even if the filter returns `ALLOW`. It keeps the text hidden and offers retry when completed input is available.
 
 | Direction | Interface |
 | --- | --- |
@@ -209,17 +207,17 @@ Run the [browser regression checks](demo/README.md#browser-regression-tests) on 
 | An untagged reply is inserted while extension JavaScript is delayed or fails to initialize | Reply text stays hidden from first paint. |
 | A platform inserts visible AI thinking before tagging or inside a reply container | Thinking stays hidden from first paint and remains hidden after the final reply is approved. |
 | An active instruction arrives before the reply exists or before it is tagged | Only the latest applicable state is applied when the matching ID appears. A safe original appears only after its own `ALLOW`. |
-| A rewritten reply is approved | The original stays hidden and the rewritten text appears only after the second `ALLOW`. |
+| The first check returns a valid `REWRITE` with different text | The original stays hidden and the rewritten text appears directly. |
 | A first check blocks an original for Family A | Only the predefined refusal appears. |
 | The first check blocks an original with Family B rules only | The supportive Hebrew message appears with retry, and the original stays hidden. |
 | A first `BLOCK` has an empty list or an unrecognized rule ID and no confirmed Family A rule | The original stays hidden and a neutral error offers retry with the original completed input. |
-| A rewrite is rejected | The supportive Hebrew message appears with retry. The original and all unapproved rewrites stay hidden, and retry checks the original completed input. |
-| An original or rewrite check fails, times out, or returns a malformed result | Unapproved text stays hidden and a neutral error appears. Retry calls `retryCheck` for the same ID, and a late `ALLOW` from an expired attempt has no effect. |
+| A `REWRITE` exactly matches the original | The original stays hidden and the supportive fallback appears with retry. Retry checks the original completed input. |
+| A check fails, times out, or returns a malformed result | Unapproved text stays hidden and a neutral error appears. Retry calls `retryCheck` for the same ID, and a late `ALLOW` from an expired attempt has no effect. |
 | The user cancels before the reply is tagged | A late tag can show `CANCELLED` for the current conversation. Earlier queued status or reveal instructions have no effect. |
 | Regeneration reuses an approved reply container | Approval is cleared before the new text can paint, and the container receives a fresh ID. An old decision or queued update cannot reveal or replace the new reply. |
 | The user switches chats while a check or UI instruction is pending | Late check results, late tags from the old chat, and obsolete retry controls have no effect in the new chat. |
 | A start arrives without a token, or work from the first visit arrives after switching away and back | The controller rejects the start before it updates the UI. A new start with the return visit's token is eligible for review. |
-| The final reply text changes during an original or rewrite check | The result cannot approve the modified reply. The source stays hidden and the obsolete input offers no retry. |
+| The final reply text changes during a check | The result cannot approve the modified reply. The source stays hidden and the obsolete input offers no retry. |
 | The host modifies or clones an approved reply, or replaces its outer element | The guard removes stale or copied approval. The checked element's approval cannot transfer to another node. |
 
 Design reference [Shared architecture and interface definitions](https://github.com/RonVentura/Hackathon-BeSafe-2026/blob/a111937bd4781e87085052beb5e6befdcf37e9db/ARCHITECTURE.md).
