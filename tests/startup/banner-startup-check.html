@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BeSafe synthetic banner startup regression</title>
+  <link rel="stylesheet" href="../../src/ui/response-protection.css">
+  <link rel="stylesheet" href="../../src/ui/brand-tokens.css">
+  <link rel="stylesheet" href="../../src/ui/safety-banner.css">
+</head>
+<body>
+  <div data-chatgpt-assistant-response>Synthetic untagged ChatGPT reply</div>
+  <model-response>Synthetic Gemini reply</model-response>
+  <output id="besafe-test">PENDING</output>
+  <script src="../../src/response-contracts.js"></script>
+  <script src="../../src/localization.js"></script>
+  <script src="../../src/ui/safety-banner.js"></script>
+  <script src="../../src/ui/response-view.js"></script>
+  <script src="../../src/response-approval.js"></script>
+  <script src="../../src/response-controller.js"></script>
+  <script>
+    const startupFailed = new URLSearchParams(location.search).get("mode") === "failure";
+    const geminiReply = document.querySelector("model-response");
+    const nativeReplies = document.querySelectorAll("[data-chatgpt-assistant-response], model-response");
+    const findBanner = () => document.getElementById("besafe-banner");
+    const repliesHidden = () => Array.from(nativeReplies).every(reply =>
+      getComputedStyle(reply).display === "none" && !reply.hasAttribute(BESAFE_APPROVED_ATTRIBUTE)
+    );
+    const hiddenBeforeStartup = repliesHidden();
+    let bannerAbsentDuringStartup;
+    let resolveCheck;
+    let pendingCheck;
+
+    const isSyntheticDemoPage = () => true;
+    const remoteSafetyFilter = {
+      checkResponse() {
+        return new Promise(resolve => { resolveCheck = resolve; });
+      }
+    };
+
+    function startSyntheticAdapter(controller, token) {
+      bannerAbsentDuringStartup = !findBanner();
+      if (!startupFailed) return;
+
+      const id = "startup-reply";
+      geminiReply.setAttribute(BESAFE_RESPONSE_ID_ATTRIBUTE, id);
+      controller.onResponseStart(token, id);
+      pendingCheck = controller.onResponseComplete(id, {
+        question: "What is a rainbow?", response: geminiReply.textContent, history: []
+      }, { element: geminiReply, readText: () => geminiReply.textContent });
+      throw new Error("Synthetic adapter startup failure");
+    }
+  </script>
+  <script src="../../src/content-script.js"></script>
+  <script>
+    (async () => {
+      const output = document.getElementById("besafe-test");
+      const expect = (condition, message) => { if (!condition) throw new Error(message); };
+      try {
+        expect(hiddenBeforeStartup, "Native replies visible before startup");
+        expect(bannerAbsentDuringStartup, "Banner mounted before the adapter finished initializing");
+        const banner = findBanner();
+        const status = startupFailed ? "לא זמין" : "Active";
+        const expectedColor = startupFailed ? "rgb(100, 116, 139)" : "rgb(22, 163, 74)";
+        expect(banner.lang === (startupFailed ? "he" : "en") && banner.dir === (startupFailed ? "rtl" : "ltr"),
+          "Incorrect startup language or direction");
+        const details = banner.querySelector('[role="status"]');
+        expect(details?.textContent === status && details.getBoundingClientRect().width > 0,
+          "Incorrect visible and accessible startup status");
+        expect(getComputedStyle(banner.querySelector(".besafe-banner-dot")).backgroundColor === expectedColor,
+          "Incorrect indicator color");
+
+        if (startupFailed) {
+          expect(repliesHidden(), "Initialization failure exposed a reply");
+          expect(typeof resolveCheck === "function", "Failure did not leave a pending safety decision to test");
+          resolveCheck({ action: "ALLOW", rules: [], severity: "none", reason: "", rewrittenResponse: null });
+          await pendingCheck;
+          expect(repliesHidden(), "Delayed ALLOW exposed a reply after startup failure");
+        }
+        output.textContent = "PASS";
+      } catch (error) {
+        output.textContent = "FAIL: " + error.message;
+      }
+    })();
+  </script>
+</body>
+</html>

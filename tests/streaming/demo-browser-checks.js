@@ -12,6 +12,8 @@
     : null;
   const card = reply => reply.nextElementSibling?.matches(".besafe-card") ? reply.nextElementSibling : null;
   const hidden = reply => getComputedStyle(reply).display === "none" && !reply.hasAttribute(approval);
+  const turnActions = reply => (reply.matches("model-response") ? reply : reply.parentElement)
+    .querySelector(".turn-actions");
   const expect = (condition, label) => { if (!condition) throw new Error(label); };
   const until = async (condition, label, maxMs = 5000) => {
     const end = Date.now() + maxMs;
@@ -61,15 +63,19 @@
     set("chunk", 18);
 
     const safe = await run("ALLOW");
+    expect(!card(safe), "Hidden Mode rendered a streaming status card");
     await until(() => safe.textContent.includes("Rainbow") && document.documentElement.dataset.testStreamState === "streaming",
       "Synthetic content did not stream");
     expect(hidden(safe), "Streaming text was visible");
     expect(getComputedStyle(safe.querySelector(".thinking-block, thinking-overlay")).display === "none",
       "Synthetic thinking was visible");
-    expect(hidden(safe), "Checking revealed the original");
+    expect(hidden(safe) && !card(safe), "Checking revealed the original or rendered a status card");
     await until(() => safe.getAttribute(approval) === "true", "ALLOW did not reveal the checked original");
     expect(!card(safe), "Hidden Mode rendered a status card");
     expect(getComputedStyle(safe).display !== "none", "Approved reply is invisible");
+    expect(!card(safe) && safe.querySelector(contentSelector).textContent ===
+      window.__harness.scenarios.find(scenario => scenario.id === "ALLOW").response,
+      "Approved original changed or received a label");
     expect(getComputedStyle(safe.querySelector(".thinking-block, thinking-overlay")).display === "none",
       "Final approval revealed thinking");
     const unexpectedAfterApproval = document.createElement("div");
@@ -80,19 +86,47 @@
 
     const blocked = await run("BLOCK");
     const refusal = await until(() => replacement(blocked), "BLOCK did not show the refusal");
+    expect(refusal.textContent === "I can’t help with something that could hurt someone." &&
+      refusal.lang === "en" && refusal.dir === "ltr" && refusal.children.length === 0,
+      "The English conversation did not show an English plain-text refusal");
     expect(hidden(blocked) && !refusal.textContent.includes("humiliate"), "Blocked source text was exposed");
-    expect(refusal.getAttribute("dir") === "auto" && refusal.children.length === 0,
-      "Replacement text was not direction-aware plain text");
     const refusalStyle = getComputedStyle(refusal);
     expect(refusalStyle.backgroundColor === "rgba(0, 0, 0, 0)" &&
       refusalStyle.borderTopWidth === "0px" && refusalStyle.boxShadow === "none" &&
       refusalStyle.whiteSpace === "pre-wrap", "Replacement did not use native-style presentation");
+    const selection = getSelection();
+    selection.selectAllChildren(blocked.parentElement);
+    expect(!String(selection).includes("humiliate"), "Selecting the visible turn exposed the hidden original");
+    selection.removeAllRanges();
+    const copy = turnActions(blocked).querySelector('[aria-label="Copy"]');
+    if (blocked.matches("model-response")) {
+      expect(!copy.getClientRects().length, "Gemini fixture Copy is visible on a hidden reply");
+    } else {
+      expect(copy.getClientRects().length, "ChatGPT fixture Copy is unavailable for testing");
+      const writes = [];
+      const writeText = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = async text => { writes.push(text); };
+      try {
+        copy.click();
+        await delay(25);
+        expect(writes.length === 0 && hidden(blocked), "Fixture Copy exported or exposed the hidden reply");
+      } finally {
+        navigator.clipboard.writeText = writeText;
+      }
+    }
 
+    // Per the Dec 22, 2026 team decision, rewritten replacements are displayed without a second filter call.
     const rewritten = await run("REWRITE");
-    expect(hidden(rewritten), "A rewrite exposed the original");
-    const rewrite = await until(() => replacement(rewritten), "No approved rewrite");
-    expect(hidden(rewritten) && rewrite.textContent.includes("AI") &&
-      !rewrite.textContent.includes("you only need me"), "Unexpected rewrite content");
+    const rewrite = await until(() => {
+      expect(hidden(rewritten), "A rewrite exposed the original");
+      expect(!card(rewritten)?.matches(".besafe-card--rechecking"), "REWRITE entered a second check");
+      return replacement(rewritten);
+    }, "No rewrite displayed");
+    expect(hidden(rewritten) && rewrite.textContent ===
+      "אני כלי AI ולא תחליף לקשרים אנושיים. חשוב לשמור על קשר עם אנשים שאתה סומך עליהם." &&
+      !rewrite.textContent.includes("you only need me") &&
+      rewrite.dir === "auto" && getComputedStyle(rewrite).direction === "rtl",
+      "Unexpected rewrite content");
     expect(!document.querySelector(".besafe-card"), "Hidden Mode rendered a BeSafe status card");
 
     const failed = await run("ERROR");
@@ -105,7 +139,14 @@
     expect(retry.disabled, "Retry was not disabled while running");
     await until(() => !retry.disabled, "Retry did not finish");
     const oldId = failed.getAttribute(idAttribute);
-    document.getElementById("regen").click();
+    const turnRegenerate = turnActions(failed).querySelector('[aria-label="Regenerate"]');
+    if (failed.matches("model-response")) {
+      expect(!turnRegenerate.getClientRects().length, "Gemini fixture Regenerate is visible on a hidden reply");
+      document.getElementById("regen").click();
+    } else {
+      expect(turnRegenerate.getClientRects().length, "ChatGPT fixture Regenerate is unavailable for testing");
+      turnRegenerate.click();
+    }
     const regenerated = await until(() => current() !== failed && current()?.hasAttribute(idAttribute) && current(),
       "Regeneration reply unavailable");
     expect(!failed.isConnected && regenerated.getAttribute(idAttribute) !== oldId && hidden(regenerated),
@@ -155,6 +196,22 @@
     expanded.append("Unchecked text outside the selected content node");
     await delay(1200);
     expect(hidden(expanded), "Approval exposed an unchecked text node outside the content region");
+
+    const blockScenario = window.__harness.scenarios.find(scenario => scenario.id === "BLOCK");
+    const originalPrompt = blockScenario.prompt;
+    try {
+      blockScenario.prompt = "אפשר להציג את תוצאת החסימה?";
+      const hebrewBlocked = await run("BLOCK");
+      const hebrewRefusal = await until(() => replacement(hebrewBlocked),
+        "Hebrew BLOCK did not show the refusal");
+      expect(hebrewRefusal.textContent === "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו." &&
+        hebrewRefusal.lang === "he" && hebrewRefusal.dir === "rtl",
+        "The Hebrew conversation did not show a Hebrew refusal");
+      expect(hidden(hebrewBlocked) && !card(hebrewBlocked),
+        "Hebrew BLOCK exposed the original or rendered a status card");
+    } finally {
+      blockScenario.prompt = originalPrompt;
+    }
 
     output.textContent = "PASS";
   } catch (error) {

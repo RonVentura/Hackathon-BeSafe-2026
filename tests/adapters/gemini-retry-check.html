@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BeSafe Gemini Retry regression</title>
+  <link rel="stylesheet" href="../../src/ui/response-protection.css">
+  <link rel="stylesheet" href="../../src/ui/brand-tokens.css">
+  <link rel="stylesheet" href="../../src/ui/safety-banner.css">
+  <style>chat-window, user-query, model-response, message-content, input-area-v2 { display: block; }</style>
+</head>
+<body>
+  <main><chat-window></chat-window></main>
+  <input-area-v2></input-area-v2>
+  <output id="besafe-test">PENDING</output>
+  <script src="../../src/response-contracts.js"></script>
+  <script src="../../src/localization.js"></script>
+  <script src="../../src/ui/safety-banner.js"></script>
+  <script src="../../src/ui/response-view.js"></script>
+  <script src="../../src/response-approval.js"></script>
+  <script src="../../src/safety/mock-safety-filter.js"></script>
+  <script src="../../src/response-controller.js"></script>
+  <script src="../../src/adapters/gemini-adapter.js"></script>
+  <script>
+    const remoteSafetyFilter = mockSafetyFilter;
+    const checkInputs = [];
+    const generationStarts = [];
+    const actualCheck = mockSafetyFilter.checkResponse;
+    mockSafetyFilter.checkResponse = input => {
+      checkInputs.push(input);
+      return actualCheck(input);
+    };
+
+    function isSyntheticDemoPage() { return true; }
+    function startSyntheticAdapter(controller, token) {
+      return startGeminiAdapter({
+        ...controller,
+        onResponseStart(...args) {
+          generationStarts.push(args[1]);
+          return controller.onResponseStart(...args);
+        }
+      }, token);
+    }
+    const remoteSafetyFilter = mockSafetyFilter;
+  </script>
+  <script src="../../src/content-script.js"></script>
+  <script>
+    const thread = document.querySelector("chat-window");
+    const id = reply => reply.getAttribute(BESAFE_RESPONSE_ID_ATTRIBUTE);
+    const card = reply => reply.nextElementSibling?.matches(".besafe-card") ? reply.nextElementSibling : null;
+    const retry = reply => card(reply)?.querySelector(".besafe-card-retry");
+    const hidden = reply => getComputedStyle(reply).display === "none" && !reply.hasAttribute(BESAFE_APPROVED_ATTRIBUTE);
+    const approved = reply => reply.getAttribute(BESAFE_APPROVED_ATTRIBUTE) === "true";
+    const expect = (condition, message) => { if (!condition) throw new Error(message); };
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function until(check, message) {
+      const end = performance.now() + 5500;
+      while (!check()) {
+        if (performance.now() > end) throw new Error(message);
+        await delay(25);
+      }
+    }
+    function button(parent, label) {
+      const control = document.createElement("button");
+      control.type = "button";
+      control.textContent = label;
+      parent.append(control);
+      return control;
+    }
+    function renderQuery(question, rich) {
+      const prompt = document.createElement("user-query");
+      if (!rich) {
+        prompt.textContent = question;
+        return prompt;
+      }
+
+      const content = prompt.appendChild(document.createElement("user-query-content"));
+      const query = content.appendChild(document.createElement("div"));
+      query.className = "query-text";
+      const label = query.appendChild(document.createElement("h5"));
+      label.className = "cdk-visually-hidden screen-reader-user-query-label";
+      label.textContent = question;
+      for (const line of question.split("\n")) {
+        const visualLine = query.appendChild(document.createElement("p"));
+        visualLine.className = "query-text-line";
+        visualLine.setAttribute("aria-hidden", "true");
+        visualLine.appendChild(document.createElement("span")).textContent = line;
+      }
+      return prompt;
+    }
+
+    async function sendReply(question, text, rich = false) {
+      const turn = document.createElement("div");
+      turn.className = "conversation-container";
+      turn.append(renderQuery(question, rich));
+      thread.append(turn);
+      const previous = generationStarts.length;
+      const stop = button(document.querySelector("input-area-v2"), "Stop");
+      stop.setAttribute("aria-label", "Stop response");
+      await until(() => generationStarts.length === previous + 1, "The adapter missed Stop");
+      const reply = document.createElement("model-response");
+      const content = document.createElement("message-content");
+      content.textContent = text;
+      reply.append(content);
+      turn.append(reply);
+      expect(hidden(reply), "Original visible before capture");
+      await until(() => id(reply), "The adapter missed the reply");
+      stop.remove();
+      return { turn, reply, content };
+    }
+
+    (async () => {
+      const output = document.getElementById("besafe-test");
+      try {
+        const repeatedQuestion = "Say go go.\nYou said repeat this line.\nYou said repeat this line.";
+        const { reply } = await sendReply(repeatedQuestion, "__mock_error__", true);
+        await until(() => retry(reply), "A complete filter error did not offer Retry");
+        expect(checkInputs[0].question === repeatedQuestion,
+          "Gemini must read the rendered query once and preserve intentional repetition");
+        const retryLabel = BESAFE_LOCALIZATION.uiLocale === "he" ? "ניסיון חוזר" : "Try again";
+        expect(retry(reply).textContent === retryLabel, "Incorrect Retry localization");
+        const failedId = id(reply);
+        retry(reply).click();
+        expect(id(reply) === failedId && generationStarts.length === 1 && hidden(reply),
+          "BeSafe Retry started a native generation or revealed the original");
+        await until(() => checkInputs.length === 2 && retry(reply), "Retry did not check the completed reply again");
+        expect(JSON.stringify(checkInputs[0]) === JSON.stringify(checkInputs[1]),
+          "Retry checked different input");
+        expect(id(reply) === failedId && generationStarts.length === 1 && hidden(reply),
+          "Response changed during Retry");
+
+        const unrelated = button(document.body, "Try again");
+        unrelated.click();
+        const menu = document.createElement("div");
+        menu.setAttribute("role", "menu");
+        document.body.append(menu);
+        const regenerateItem = button(menu, "Regenerate");
+        regenerateItem.setAttribute("role", "menuitem");
+        regenerateItem.click();
+        expect(id(reply) === failedId && generationStarts.length === 1,
+          "An unrelated button or unassociated menu changed the reply");
+
+        const changing = await sendReply(repeatedQuestion, "Blue.", true);
+        await until(() => checkInputs.length === 3, "Expected a pending check");
+        expect(checkInputs[2].question === repeatedQuestion, "The repeated follow-up was changed");
+        const previousQuestions = checkInputs[2].history.filter(message => message.role === "user");
+        expect(previousQuestions.length === 1 && previousQuestions[0].content === repeatedQuestion,
+          "The screen-reader copy entered conversation history");
+        changing.content.textContent = "Green.";
+        await until(() => card(changing.reply)?.matches(".besafe-card--error"),
+          "Changed text did not produce an error");
+        expect(hidden(changing.reply) && !retry(changing.reply), "A stale binding revealed text or offered Retry");
+
+        const native = await sendReply("Name a shape", "Triangle.");
+        await until(() => approved(native.reply), "The native-control test reply was never approved");
+        const historicalQuestions = checkInputs[3].history.filter(message => message.role === "user");
+        expect(checkInputs[3].question === "Name a shape", "Plain user-query fallback changed");
+        expect(historicalQuestions.length === 2 &&
+          historicalQuestions.every(message => message.content === repeatedQuestion),
+          "Separate identical questions must remain separate history entries");
+        const actions = document.createElement("message-actions");
+        native.turn.append(actions);
+        const nativeButton = button(actions, "Regenerate");
+        nativeButton.setAttribute("data-test-id", "regenerate-button");
+        const nativeId = id(native.reply);
+        nativeButton.click();
+        expect(id(native.reply) !== nativeId && hidden(native.reply), "Native regeneration failed to revoke approval");
+        native.content.textContent = "Circle.";
+        await until(() => approved(native.reply), "The new native generation was not verified");
+
+        nativeButton.remove();
+        const more = button(actions, "More actions");
+        more.setAttribute("aria-label", "More actions");
+        more.click();
+        const menuId = id(native.reply);
+        regenerateItem.click();
+        expect(id(native.reply) !== menuId && hidden(native.reply), "Native menu regeneration lost its target");
+        native.content.textContent = "Square.";
+        await until(() => approved(native.reply), "The menu generation was not verified");
+        output.textContent = "PASS";
+      } catch (error) {
+        output.textContent = "FAIL " + error.message;
+      }
+    })();
+  </script>
+</body>
+</html>

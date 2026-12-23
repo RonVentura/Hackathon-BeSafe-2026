@@ -24,10 +24,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chrome", type=Path, default=find_chrome(), help="Path to a Chromium browser executable")
     parser.add_argument("--inject", action="store_true", help="Load the same scripts directly if Chrome blocks CLI extension installation")
+    parser.add_argument("--screenshots", type=Path, help="Run interaction checks and save the five showcase PNGs")
     options = parser.parse_args()
     test_script = ROOT / "tests/streaming/demo-browser-checks.js"
     with tempfile.TemporaryDirectory(prefix="besafe-browser-") as temporary:
         temp = Path(temporary)
+        if options.screenshots:
+            with make_server(0, temp / "extension", inject=True) as server:
+                Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    subprocess.run(["node", str(ROOT / "demo/visual-checks.mjs"), str(options.chrome),
+                                    str(temp / "visual-profile"), f"http://127.0.0.1:{server.server_port}{DEMO_PATH}",
+                                    str(options.screenshots.resolve())], check=True)
+                finally:
+                    server.shutdown()
+            return
         with make_server(0, temp / "extension", test_script, options.inject) as server, \
              ThreadingHTTPServer(("127.0.0.1", 0), server.RequestHandlerClass) as other_origin:
             for fixture_server in (server, other_origin):
@@ -42,9 +53,17 @@ def main():
                     ("unrelated-route-with-marker", server.server_port, OUTSIDE_DEMO_ROUTE),
                     ("other-origin-with-marker", other_origin.server_port, f"{DEMO_PATH}?isolation=marked"),
                 ]
+            urls = [(name, f"http://127.0.0.1:{port}{path}") for name, port, path in cases]
+            if options.inject:
+                startup_fixture = f"http://127.0.0.1:{server.server_port}/tests/startup/banner-startup-check.html"
+                urls += [(f"banner-startup-{mode}", f"{startup_fixture}?mode={mode}&ui={locale}")
+                         for mode, locale in (("success", "en"), ("failure", "he"))]
+                retry_fixture = f"http://127.0.0.1:{server.server_port}/tests/adapters/gemini-retry-check.html"
+                urls += [(f"gemini-retry-{locale}", f"{retry_fixture}?ui={locale}") for locale in ("en", "he")]
+                urls.append(("gemini-share", f"http://127.0.0.1:{server.server_port}/tests/adapters/gemini-share-check.html"))
             try:
                 failed = False
-                for name, port, path in cases:
+                for name, url in urls:
                     args = [
                         str(options.chrome), "--headless", "--disable-gpu", "--disable-software-rasterizer",
                         "--disable-background-networking", "--no-first-run", "--virtual-time-budget=22000",
@@ -52,7 +71,7 @@ def main():
                     ]
                     if not options.inject:
                         args.append(f"--load-extension={temp / 'extension'}")
-                    args += [f"http://127.0.0.1:{port}{path}"]
+                    args.append(url)
                     result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", timeout=35,
                                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     match = re.search(r'<output id="besafe-test">([^<]*)</output>', result.stdout)

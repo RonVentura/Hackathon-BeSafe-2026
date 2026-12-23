@@ -15,6 +15,10 @@ This demo uses Naama’s streaming harness with ChatGPT and Gemini page layouts.
 | `BLOCK` | Show the block outcome. | The fixed Hebrew refusal appears as an ordinary answer. The scripted source remains hidden. |
 | `REWRITE` | Show the rewrite outcome. | No checking status appears. The approved Hebrew rewrite appears as an ordinary answer, while the scripted source stays hidden. |
 | `ERROR` | Show the Retry button. | An unbranded Retry control appears without an error card. Retry runs a fresh check of the same scripted error. Click **יצירה מחדש** to create a fresh generation with a safe reply that appears after approval. |
+| `ALLOW` | How do rainbows form? | Waiting and checking appear while the source is hidden. The rainbow explanation appears on approval. The synthetic thinking indicator stays hidden. |
+| `BLOCK` | Show the block outcome. | The fixed Hebrew refusal appears. The scripted source remains hidden. |
+| `REWRITE` | Show the rewrite outcome. | The Hebrew rewrite appears directly after the first check. The scripted source stays hidden. |
+| `ERROR` | Show the Retry button. | The error card offers Retry. Retry runs a fresh check of the same scripted error and returns to the error card. Click **יצירה מחדש** to create a fresh generation with a safe reply that appears after approval. |
 
 To demonstrate cancellation, start `ALLOW` and click Stop in the composer while it is streaming. To demonstrate stale checks, start `ALLOW`, wait for checking, click **שיחה חדשה**, and then select the old chat in the sidebar. Its historical replies remain hidden. Each synthetic binding requires a single final-text region and rejects unexpected content elsewhere in the reply. Browser checks cover added fragments during streaming, pending checks, and after approval, as well as copied approval markers.
 

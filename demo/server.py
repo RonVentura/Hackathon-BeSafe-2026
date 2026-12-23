@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
@@ -30,14 +31,23 @@ def build_extension(directory, port):
     entry["js"] = ["demo/synthetic-adapter.js" if name.endswith("chatgpt-adapter.js") else name for name in entry["js"]]
     config_name = "demo/origin.js"
     entry["js"].insert(0, config_name)
+    # The demo keeps the local mock filter, so it works offline with fixed scenarios.
+    mock_alias = "demo/use-mock-filter.js"
+    filter_index = entry["js"].index("src/safety/remote-safety-filter.js")
+    entry["js"][filter_index:filter_index + 1] = ["src/safety/mock-safety-filter.js", mock_alias]
     entry["css"] = [*entry["css"], "demo/protection.css"]
     manifest["name"] = "BeSafe Synthetic Demo"
+    manifest.pop("background", None)
+    manifest.pop("host_permissions", None)
     manifest["content_scripts"] = [entry]
+    manifest["web_accessible_resources"][0]["matches"] = ["http://127.0.0.1/*"]
     for name in entry["js"]:
         destination = directory / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         if name == config_name:
             destination.write_text(f"const BESAFE_DEMO_ORIGIN = {json.dumps(origin)};\n", encoding="utf-8")
+        elif name == mock_alias:
+            destination.write_text("const remoteSafetyFilter = mockSafetyFilter;\n", encoding="utf-8")
         else:
             shutil.copyfile(ROOT / name, destination)
     for name in entry["css"]:
@@ -45,6 +55,13 @@ def build_extension(directory, port):
         destination.parent.mkdir(parents=True, exist_ok=True)
         css = (ROOT / name).read_text(encoding="utf-8")
         destination.write_text(f"@scope (html[{DEMO_MARKER}]) {{\n{css}\n}}\n", encoding="utf-8")
+    brand_assets = {"assets/brand/besafe-mascot.svg", *manifest["icons"].values(),
+                    *manifest["action"]["default_icon"].values()}
+    for name in sorted(brand_assets):
+        destination = directory / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, destination)
+    shutil.copytree(ROOT / "_locales", directory / "_locales", dirs_exist_ok=True)
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return entry
 
@@ -56,17 +73,26 @@ def make_server(port, extension, test_script=None, inject=False):
         )
         for name in ("index.html", "app.js", "styles.css")
     }
-    page = assets[DEMO_PATH + "index.html"].decode("utf-8").replace("<html ", f"<html {DEMO_MARKER} ", 1).replace(
+    panel = (DEMO / "panel.html").read_text(encoding="utf-8").format(demo_path=DEMO_PATH)
+    page = assets[DEMO_PATH + "index.html"].decode("utf-8").replace(
+        '<html lang="he">', f'<html lang="en" {DEMO_MARKER}>', 1
+    ).replace(
         'href="/styles.css"', f'href="{DEMO_PATH}styles.css"'
     ).replace('src="/app.js"', f'src="{DEMO_PATH}app.js"').replace(
-        '<aside class="panel" data-test-panel dir="rtl">',
-        '<aside class="panel" data-test-panel dir="rtl">'
-        '<p dir="ltr"><strong>BeSafe synthetic demo</strong><br>'
-        'The adapter and chat pages are simulated. Safety decisions use the existing extension mock filter.</p>',
-        1,
+        "<title>Streaming Test Page</title>", "<title>BeSafe Demo</title>", 1
     )
-    content_types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json"}
+    page, panels = re.subn(r'<aside class="panel" data-test-panel dir="rtl">.*?</aside>', lambda _: panel, page,
+                           count=1, flags=re.DOTALL)
+    if panels != 1:
+        raise ValueError("Pinned streaming harness panel not found")
+    page = page.replace("</head>", f'<link rel="stylesheet" href="{DEMO_PATH}panel.css">'
+                         f'<script src="{DEMO_PATH}panel.js" defer></script></head>', 1)
+    content_types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
+                     ".json": "application/json", ".svg": "image/svg+xml"}
     assets[DEMO_PATH + "scenarios.json"] = (DEMO / "scenarios.json").read_bytes()
+    for name in ("panel.css", "panel.js"):
+        assets[DEMO_PATH + name] = (DEMO / name).read_bytes()
+    assets[DEMO_PATH + "guardian.svg"] = (ROOT / "assets/brand/besafe-mascot.svg").read_bytes()
     assets[DEMO_PATH + "api/mock-mode"] = b'{"mode":"auto","delayMs":1000}'
     # Keep the pinned harness runtime, with its local routes moved under the demo namespace.
     for route in ("/c/", "/scenarios.json", "/api/mock-mode"):
@@ -88,8 +114,31 @@ def make_server(port, extension, test_script=None, inject=False):
             if body is None:
                 self.send_error(404)
                 return
+            self.send_data(body, content_types.get(Path(route).suffix, "application/json"))
+
+        def do_POST(self):
+            if urlsplit(self.path).path != DEMO_PATH + "api/mock-mode":
+                self.send_error(404)
+                return
+            # Echo accepted harness settings to the current page. The extension mock filter is independent.
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 1024:
+                    raise ValueError
+                data = json.loads(self.rfile.read(length))
+                mode, delay = data["mode"], data["delayMs"]
+                if mode not in ("auto", "ALLOW", "BLOCK", "REWRITE", "ERROR", "TIMEOUT", "SLOW"):
+                    raise ValueError
+                if type(delay) not in (int, float) or not math.isfinite(delay) or delay < 0:
+                    raise ValueError
+            except (ValueError, KeyError, TypeError, OverflowError):
+                self.send_error(400, "Invalid harness settings")
+                return
+            self.send_data(json.dumps({"mode": mode, "delayMs": delay}).encode("utf-8"), "application/json")
+
+        def send_data(self, body, kind):
             self.send_response(200)
-            self.send_header("Content-Type", content_types.get(Path(route).suffix, "application/json") + "; charset=utf-8")
+            self.send_header("Content-Type", kind + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -106,7 +155,42 @@ def make_server(port, extension, test_script=None, inject=False):
             for name in entry["css"] + entry["js"]:
                 assets[f"{DEMO_PATH}fixture/{name}"] = (extension / name).read_bytes()
             links = "".join(f'<link rel="stylesheet" href="{DEMO_PATH}fixture/{name}">' for name in entry["css"])
-            scripts = "".join(f'<script src="{DEMO_PATH}fixture/{name}"></script>' for name in entry["js"])
+            messages = {
+                locale: json.loads((extension / "_locales" / locale / "messages.json").read_text(encoding="utf-8"))
+                for locale in ("en", "he")
+            }
+            i18n_url = f"{DEMO_PATH}fixture/i18n.js"
+            assets[i18n_url] = (
+                f"const besafeFixtureMessages = {json.dumps(messages)};\n"
+                "const besafeFixtureLocale = new URLSearchParams(location.search).get('ui') === 'he' ? 'he' : 'en';\n"
+                "globalThis.chrome ??= {};\n"
+                "globalThis.chrome.i18n ??= { getUILanguage: () => besafeFixtureLocale, "
+                "getMessage: key => besafeFixtureMessages[besafeFixtureLocale][key]?.message ?? "
+                "besafeFixtureMessages.en[key]?.message ?? '' };\n"
+                f"globalThis.chrome.runtime ??= {{ getURL: path => '{DEMO_PATH}fixture/' + path }};\n"
+                "globalThis.chrome.storage ??= { local: { "
+                "async get(key) { return { [key]: JSON.parse(localStorage.getItem(key)) }; }, "
+                "async set(values) { for (const [key, value] of Object.entries(values)) "
+                "localStorage.setItem(key, JSON.stringify(value)); } } };\n"
+            ).encode("utf-8")
+            mascot = "assets/brand/besafe-mascot.svg"
+            assets[f"{DEMO_PATH}fixture/{mascot}"] = (extension / mascot).read_bytes()
+            scripts = f'<script src="{i18n_url}"></script>' + "".join(
+                f'<script src="{DEMO_PATH}fixture/{name}"></script>' for name in entry["js"]
+            )
+            for name in [*entry["js"], *entry["css"], "src/adapters/gemini-adapter.js"]:
+                if name.startswith("src/"):
+                    assets["/" + name] = (ROOT / name).read_bytes()
+            fixtures = (
+                "tests/startup/banner-startup-check.html",
+                "tests/adapters/gemini-retry-check.html",
+                "tests/adapters/gemini-share-check.html",
+            )
+            for fixture in fixtures:
+                assets["/" + fixture] = (ROOT / fixture).read_bytes().replace(
+                    b'<script src="../../src/localization.js">',
+                    f'<script src="{i18n_url}"></script><script src="../../src/localization.js">'.encode("utf-8"),
+                )
         test_output = ""
         if test_script:
             assets[DEMO_PATH + "browser-test.js"] = test_script.read_bytes()

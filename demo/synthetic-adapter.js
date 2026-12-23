@@ -37,7 +37,7 @@ function readSyntheticFinalText(reply, contentSelector, content) {
 function startSyntheticAdapter(controller, initialToken) {
   const thread = document.getElementById("thread");
   const skin = document.getElementById("skin");
-  if (!thread || !skin) return;
+  if (!thread || !skin) throw new Error("Synthetic demo controls unavailable");
 
   function conversationKey() {
     return `${location.pathname}:${skin.value}`;
