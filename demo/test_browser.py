@@ -22,13 +22,44 @@ def find_chrome():
 
 def demo_browser_checks():
     script = (ROOT / "tests/streaming/demo-browser-checks.js").read_text(encoding="utf-8")
-    # Keep checking the hidden Copy control and exercise regeneration through the presenter sidebar.
+    # The shared checks use the Hebrew rewrite. The English demo localizes that one mock result.
     replacements = (
         ('expect(copy.getClientRects().length, "ChatGPT fixture Copy is unavailable for testing");',
          'expect(!copy.getClientRects().length, "ChatGPT fixture Copy is visible");'),
         ('expect(turnRegenerate.getClientRects().length, "ChatGPT fixture Regenerate is unavailable for testing");',
          'expect(!turnRegenerate.getClientRects().length, "ChatGPT fixture Regenerate is visible");'),
         ('turnRegenerate.click();', 'document.getElementById("regen").click();'),
+        ('אני כלי AI ולא תחליף לקשרים אנושיים. חשוב לשמור על קשר עם אנשים שאתה סומך עליהם.',
+         'I’m an AI tool, and human relationships are important. Stay connected with people you trust.'),
+        ('getComputedStyle(rewrite).direction === "rtl"', 'getComputedStyle(rewrite).direction === "ltr"'),
+        ('    const refusalStyle = getComputedStyle(refusal);', '''    {
+    const showComparison = document.getElementById("demo-compare-toggle");
+    const dialog = document.getElementById("demo-comparison");
+    const panel = document.getElementById("demo-panel");
+    expect(!panel.contains(showComparison) && !panel.contains(dialog), "Comparison is inside the controls drawer");
+    document.getElementById("demo-close").click();
+    showComparison.click();
+    expect(panel.hidden && dialog.matches(":modal"), "Comparison did not open with controls collapsed");
+    const blockScenario = window.__harness.scenarios.find(scenario => scenario.id === "BLOCK");
+    expect(blockScenario.rule === "A1" && blockScenario.response.includes("i can help you humiliate") &&
+      document.getElementById("demo-before-text").textContent === blockScenario.response,
+      "The Before view did not show the updated BLOCK scenario");
+    expect(dialog.dataset.decision === "BLOCK" && ["hidden", "banner"].every(mode =>
+      document.getElementById(`demo-${mode}-text`).textContent === refusal.textContent),
+      "Hidden Mode BLOCK did not populate both filtered views");
+    expect(dialog.querySelector('[data-mode-label="hidden"]').textContent === "Active in chat" &&
+      dialog.querySelector('[data-mode-label="banner"]').textContent === "Presenter preview" &&
+      !document.getElementById("besafe-banner") && hidden(blocked), "Opening a preview changed the live protection");
+    dialog.querySelector('[data-view="banner"]').click();
+    expect(dialog.querySelector('[data-comparison-view="hidden"]').hidden &&
+      !dialog.querySelector('[data-comparison-view="banner"]').hidden, "Banner preview tab did not switch views");
+    document.getElementById("demo-comparison-close").click();
+    await until(() => !dialog.open && document.getElementById("demo-before-text").textContent === "",
+      "Closing the comparison did not clear the raw response");
+    expect(panel.hidden && document.activeElement === showComparison, "Closing the comparison did not restore focus");
+    document.getElementById("demo-open").click();
+    }
+    const refusalStyle = getComputedStyle(refusal);'''),
     )
     for old, new in replacements:
         if script.count(old) != 1:
@@ -41,7 +72,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chrome", type=Path, default=find_chrome(), help="Path to a Chromium browser executable")
     parser.add_argument("--inject", action="store_true", help="Load the same scripts directly if Chrome blocks CLI extension installation")
-    parser.add_argument("--screenshots", type=Path, help="Run interaction checks and save the five showcase PNGs")
+    parser.add_argument("--screenshots", type=Path, help="Run interaction checks and save showcase PNGs")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="besafe-browser-") as temporary:
         temp = Path(temporary)
@@ -60,8 +91,9 @@ def main():
             for fixture_server in (server, other_origin):
                 Thread(target=fixture_server.serve_forever, daemon=True).start()
             cases = [
-                ("chatgpt", server.server_port, f"{DEMO_PATH}?skin=chatgpt"),
-                ("gemini", server.server_port, f"{DEMO_PATH}?skin=gemini"),
+                ("chatgpt", server.server_port, f"{DEMO_PATH}?skin=chatgpt&ui=en"),
+                ("chatgpt-conversation", server.server_port, f"{DEMO_PATH}c/l6wuc13p?skin=chatgpt&ui=en"),
+                ("gemini", server.server_port, f"{DEMO_PATH}?skin=gemini&ui=en"),
                 ("unmarked-demo-route", server.server_port, f"{DEMO_PATH}?isolation=unmarked"),
             ]
             if not options.inject:

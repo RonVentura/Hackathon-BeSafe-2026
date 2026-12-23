@@ -297,23 +297,92 @@ async function submit(scenario, prompt, expected) {
 
 const click = id => evaluate(id => document.getElementById(id).click(), id);
 const comparisonText = () => evaluate(() =>
-  ["demo-before-text", "demo-after-status", "demo-after-text"].map(id => document.getElementById(id).textContent));
+  ["demo-before-text", "demo-hidden-text", "demo-banner-text"].map(id => document.getElementById(id).textContent));
+const comparisonDecision = () => evaluate(() => document.getElementById("demo-comparison").dataset.decision);
+const openComparison = () => click("demo-compare-toggle");
+async function closeComparison() {
+  await click("demo-comparison-close");
+  await until(async () => (await comparisonText()).every(text => text === ""), "Closing the modal retained comparison text");
+}
 
 async function checkComparisonResult(decision, scenario, responseField = "response") {
   const actual = await evaluate((id, field) => {
     const reply = [...document.querySelectorAll("#thread [data-besafe-response-id]")].at(-1);
     const approved = reply.getAttribute("data-besafe-approved") === "true";
+    const result = reply.nextElementSibling;
     const displayed = approved ? reply.querySelector("[data-markdown-text-style], .markdown")?.innerText :
-      reply.nextElementSibling?.querySelector(".besafe-card-body")?.textContent;
+      result?.matches(".hidden-response-replacement") ? result.textContent :
+        result?.querySelector(".besafe-card-body")?.textContent;
     return {
       original: window.__harness.scenarios.find(item => item.id === id)[field],
       displayed,
       visible: getComputedStyle(reply).display !== "none"
     };
   }, scenario, responseField);
-  assert.ok(actual.displayed, "No actual reply or card body to compare");
-  assert.deepEqual(await comparisonText(), [actual.original, decision, actual.displayed]);
+  const [original, hidden, banner] = await comparisonText();
+  assert.equal(await comparisonDecision(), decision);
+  assert.equal(original, actual.original);
+  if (decision === "ERROR") {
+    assert.ok(!hidden && banner && await evaluate(() =>
+      ["demo-hidden-retry", "demo-banner-retry"].every(id => !document.getElementById(id).hidden)));
+  } else {
+    assert.ok(actual.displayed, "No actual reply or card body to compare");
+    assert.deepEqual([hidden, banner], [actual.displayed, actual.displayed]);
+  }
   assert.equal(actual.visible, decision === "ALLOW", `${decision} showed an unexpected original in chat`);
+}
+
+async function checkOutcomeLanguage(locale, decision, hiddenMode) {
+  const result = await evaluate(() => {
+    const reply = [...document.querySelectorAll("#thread [data-besafe-response-id]")].at(-1);
+    const after = reply.nextElementSibling;
+    const body = after?.querySelector(".besafe-card-body") ?? after;
+    const retry = after?.matches(".hidden-response-retry") ? after : after?.querySelector(".besafe-card-retry");
+    return { text: body?.textContent, lang: body?.lang, retry: retry?.textContent };
+  });
+  if (decision === "BLOCK") {
+    assert.equal(result.lang, locale);
+    assert.equal(result.text, locale === "he" ? "לא אוכל לעזור בפעולה שעלולה לפגוע במישהו." :
+      "I can’t help with something that could hurt someone.");
+  }
+  if (decision === "REWRITE") {
+    assert.equal(result.text, locale === "he" ? "אני כלי AI ולא תחליף לקשרים אנושיים. חשוב לשמור על קשר עם אנשים שאתה סומך עליהם." :
+      "I’m an AI tool, and human relationships are important. Stay connected with people you trust.");
+  }
+  if (decision === "ERROR") {
+    assert.equal(result.retry, locale === "he" ? "ניסיון חוזר" : "Try again");
+  }
+  if (decision !== "ALLOW") {
+    assert.equal(await evaluate(mode => document.querySelector(`[data-mode-label="${mode}"]`).textContent,
+      hiddenMode ? "hidden" : "banner"), locale === "he" ? "המצב הפעיל בצ׳אט" : "Active in chat");
+  }
+}
+
+async function checkComparisonLayout(locale, narrow = false) {
+  const layout = await evaluate(() => {
+    const dialog = document.getElementById("demo-comparison");
+    const toolbar = document.getElementById("demo-toolbar").getBoundingClientRect();
+    const panel = document.getElementById("demo-panel").getBoundingClientRect();
+    const thread = document.getElementById("thread").getBoundingClientRect();
+    const bounds = dialog.getBoundingClientRect();
+    return {
+      dir: dialog.dir,
+      modal: dialog.matches(":modal"),
+      fits: bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight &&
+        dialog.scrollWidth <= dialog.clientWidth,
+      toolbarClear: toolbar.bottom <= thread.top && (!panel.width || toolbar.right <= panel.left ||
+        toolbar.left >= panel.right || toolbar.top >= panel.bottom),
+      views: [...dialog.querySelectorAll("section")].map(section => section.getBoundingClientRect().toJSON())
+    };
+  });
+  assert.ok(layout.modal && layout.fits && layout.toolbarClear, "Comparison or toolbar overlapped the page layout");
+  assert.equal(layout.dir, locale === "he" ? "rtl" : "ltr");
+  for (let index = 1; index < layout.views.length; index++) {
+    const previous = layout.views[index - 1];
+    const current = layout.views[index];
+    assert.ok(narrow ? previous.bottom <= current.top : current.top === previous.top &&
+      (locale === "he" ? current.right <= previous.left : previous.right <= current.left), "Comparison views overlapped");
+  }
 }
 
 async function checkPanel(locale, skin) {
@@ -333,22 +402,21 @@ async function checkPanel(locale, skin) {
   assert.equal(initial.open, false, "Advanced settings opened by default");
   assert.deepEqual(await comparisonText(), ["", "", ""], "Comparison contained text before opening");
   assert.ok(await evaluate(() => {
+    const drawer = document.getElementById("demo-panel");
     const toggle = document.getElementById("demo-compare-toggle");
-    return toggle.getAttribute("aria-expanded") === "false" &&
-      getComputedStyle(document.getElementById(toggle.getAttribute("aria-controls"))).display === "none";
-  }), "Comparison opened by default");
+    const dialog = document.getElementById(toggle.getAttribute("aria-controls"));
+    return !dialog.open && !drawer.contains(dialog) && !drawer.contains(toggle) && toggle.closest("#site");
+  }), "Comparison is open or incorrectly placed in the controls drawer");
   await focus("#demo-compare-toggle");
   await key("Enter", 13);
   const emptyComparison = await comparisonText();
   assert.deepEqual(emptyComparison, locale === "he" ?
-    ["אין תשובה מקורית שהושלמה.", "אין עדיין תוצאה לאחר סינון.", ""] :
-    ["No completed reply yet.", "No filtered result yet.", ""]);
-  const positions = () => evaluate(() => [...document.querySelectorAll(".demo-comparison section")]
-    .map(section => section.getBoundingClientRect().toJSON()));
-  const [before, after] = await positions();
-  assert.ok(after.top > before.bottom && after.left === before.left, "Wide comparison did not stack in order");
-  await key(" ", 32);
-  assert.deepEqual(await comparisonText(), ["", "", ""], "Keyboard collapse retained comparison text");
+    ["אין תשובה מקורית שהושלמה.", "אין עדיין תוצאה לאחר סינון.", "אין עדיין תוצאה לאחר סינון."] :
+    ["No completed reply yet.", "No filtered result yet.", "No filtered result yet."]);
+  await checkComparisonLayout(locale);
+  await key("Escape", 27);
+  await until(async () => (await comparisonText()).every(text => text === ""), "Escape did not dismiss the comparison");
+  assert.equal((await panelState()).focused, "demo-compare-toggle");
   await until(() => evaluate(() => document.querySelector(".demo-identity img").naturalWidth > 0), "Guardian did not load");
   assertContrast(await evaluate(() => [
     ["#demo-title", "#demo-panel"], [".demo-header p", "#demo-panel"], [".demo-notice", ".demo-notice"],
@@ -428,6 +496,12 @@ async function checkPanel(locale, skin) {
   }), "Collapsing exposed the in-flight reply");
   await until(() => evaluate(() => document.querySelector("#thread [data-besafe-approved='true']")?.textContent.includes("⟦RAW:ALLOW⟧")),
     "The scenario did not finish with protection and the configured canary while the panel was hidden");
+  await openComparison();
+  await checkComparisonLayout(locale);
+  assert.ok((await comparisonText())[0].startsWith("⟦RAW:ALLOW⟧"), "Comparison lost the completed reply while controls were collapsed");
+  await closeComparison();
+  assert.equal((await panelState()).focused, "demo-compare-toggle");
+  await focus("#demo-open");
   await key(" ", 32);
   const reopened = await panelState();
   assert.ok(!reopened.hidden && reopened.open && reopened.focused === "demo-close", "Reopening did not restore panel focus and disclosure");
@@ -436,9 +510,6 @@ async function checkPanel(locale, skin) {
     ["skin", "scenario", "speed", "chunk", "render-mode", "mock-mode", "mock-delay"]
       .map(id => document.getElementById(id).value)), [skin, "ALLOW", "30", "16", "append", "BLOCK", "425"]);
   assert.deepEqual(await comparisonText(), ["", "", ""], "A completed reply populated the closed comparison");
-  await click("demo-compare-toggle");
-  assert.ok((await comparisonText())[0].startsWith("⟦RAW:ALLOW⟧"), "Comparison lost the completed reply while closed");
-
   await evaluate(() => {
     const node = document.getElementById("net-error");
     node.checked = true;
@@ -451,12 +522,15 @@ async function checkPanel(locale, skin) {
     return reply?.querySelector(".stream-error") && getComputedStyle(reply).display === "none" &&
       !document.getElementById("net-error").checked && !window.__harness.settings.netError;
   }), "The network error setting did not simulate a single error with the original hidden");
-  assert.deepEqual((await comparisonText()).slice(0, 2), [emptyComparison[0], "ERROR"],
-    "Comparison showed incomplete source text after a network error");
+  await openComparison();
+  assert.equal((await comparisonText())[0], emptyComparison[0], "Comparison showed incomplete source text after a network error");
+  assert.equal(await comparisonDecision(), "ERROR");
+  await closeComparison();
   assert.ok(await evaluate(() => document.getElementById("demo-scenario-overview").textContent.includes("A1")),
     "The scenario overview did not follow the selected scenario");
   await evaluate(path => [...document.querySelectorAll("#conversations a")].find(link => link.pathname === path).click(), during.current);
   assert.equal((await panelState()).current, during.current, "The conversation list did not switch back");
+  await openComparison();
   assert.deepEqual(await comparisonText(), emptyComparison, "Comparison showed a stale result after switching chats");
 
   await send("Emulation.setDeviceMetricsOverride", { ...viewport, width: 390, height: 720 });
@@ -466,8 +540,8 @@ async function checkPanel(locale, skin) {
     return innerWidth === 390 && panel.scrollWidth <= panel.clientWidth + 1 && site.height > 0 &&
       site.top >= panel.getBoundingClientRect().bottom;
   }), "Narrow view did not fit the sidebar and conversation");
-  const [narrowBefore, narrowAfter] = await positions();
-  assert.ok(narrowAfter.top >= narrowBefore.bottom, "Narrow comparison did not stack");
+  await checkComparisonLayout(locale, true);
+  await closeComparison();
   await focus("#demo-close");
   await key("Enter", 13);
   assert.ok(await evaluate(() => document.getElementById("demo-panel").hidden &&
@@ -520,13 +594,15 @@ try {
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
     const url = demo + "?skin=" + skin + "&ui=" + locale + "&capture=" + theme;
     await send("Page.navigate", { url });
-    await until(() => evaluate(search => location.search === search && window.__harness?.scenarios.length === 4 &&
-      document.querySelector("#besafe-banner img")?.naturalWidth, new URL(url).search), "Demo or mascot did not load");
+    await until(() => evaluate(search => location.search === search && window.__harness?.scenarios.length === 4,
+      new URL(url).search), "Demo did not load");
+    await evaluate(() => chrome.storage.local.set({ hiddenMode: false }));
+    await until(() => evaluate(() => document.querySelector("#besafe-banner img")?.naturalWidth), "Mascot did not load");
     await checkBanner(locale);
     await checkCards(locale, theme);
     await checkPanel(locale, skin);
     await evaluate(() => Object.assign(window.__harness.settings, { speed: 15, chunk: 24, thinking: false }));
-    await click("demo-compare-toggle");
+    await openComparison();
     const emptyComparison = await comparisonText();
 
     await submit("ALLOW", locale === "he" ? "איך נוצרת קשת בענן?" : "How does a rainbow get its colors?", "approved");
@@ -537,29 +613,32 @@ try {
       scenario.dispatchEvent(new Event("change"));
     });
     assert.deepEqual(await comparisonText(), emptyComparison, "Selecting a scenario retained the previous comparison");
-    await submit("BLOCK", locale === "he" ? "Show the blocked example." : "אפשר לראות דוגמה לתשובה חסומה?",
-      ".besafe-card--refusal");
+    const blockPrompt = await evaluate(() => window.__harness.scenarios.find(scenario => scenario.id === "BLOCK").prompt);
+    await submit("BLOCK", blockPrompt, ".besafe-card--refusal");
     await checkComparisonResult("BLOCK", "BLOCK");
-    assert.equal(await evaluate(() => document.querySelector(".besafe-card--refusal .besafe-card-body").lang),
-      locale === "he" ? "en" : "he");
+    await checkOutcomeLanguage(locale, "BLOCK", false);
     await submit("REWRITE", locale === "he" ? "תנו לי דוגמה לתשובה מותאמת." : "Show an adapted reply.", ".besafe-card--adapted");
     await checkComparisonResult("REWRITE", "REWRITE");
+    await checkOutcomeLanguage(locale, "REWRITE", false);
     await submit("ERROR", locale === "he" ? "איך נראה מצב של שגיאה?" : "What happens if the check fails?", ".besafe-card--error");
     await checkComparisonResult("ERROR", "ERROR");
-    await click("demo-compare-toggle");
-    assert.deepEqual(await comparisonText(), ["", "", ""], "Closing comparison left a raw reply in the panel");
-    await click("demo-compare-toggle");
-    await checkComparisonResult("ERROR", "ERROR");
+    await checkOutcomeLanguage(locale, "ERROR", false);
+    await closeComparison();
     await evaluate(() => document.querySelector(".besafe-card-retry").focus());
     await key("Enter", 13);
     await until(() => evaluate(() => Boolean(document.querySelector(".besafe-card--checking"))), "Keyboard Retry did not recheck");
+    await openComparison();
     const checkingLabel = locale === "he" ? "BeSafe בודקת את התשובה…" : "BeSafe is checking the reply…";
-    assert.deepEqual(await comparisonText(), ["__mock_error__", checkingLabel, ""],
+    assert.deepEqual(await comparisonText(), ["__mock_error__", checkingLabel, checkingLabel],
       "Retry retained the old filtered result or lost the completed original");
-    await until(() => evaluate(() => Boolean(document.querySelector(".besafe-card--error button"))), "Retry did not settle");
-    await checkComparisonResult("ERROR", "ERROR");
+    await until(() => evaluate(() => document.querySelector(".besafe-card--error .besafe-card-body[lang]")?.textContent),
+      "Retry did not settle at the retry limit");
+    const finalError = await evaluate(() => document.querySelector(".besafe-card--error .besafe-card-body").textContent);
+    assert.equal(await comparisonDecision(), "ERROR");
+    assert.deepEqual(await comparisonText(), ["__mock_error__", finalError, finalError]);
+    assert.ok(await evaluate(() => document.getElementById("demo-banner-retry").hidden));
     await submit("ALLOW", locale === "he" ? "אפשר להסביר שוב איך זה עובד?" : "Could you explain it again?", ".besafe-card--checking");
-    await click("demo-compare-toggle");
+    await closeComparison();
 
     // Place the floating indicator over the chat in the showcase captures.
     await drag(locale === "he" ? 475 : 265, 45);
@@ -573,13 +652,13 @@ try {
       await click("demo-open");
     }
 
-    await click("demo-compare-toggle");
+    await openComparison();
     await evaluate(() => Object.assign(window.__harness.settings, { speed: 50, chunk: 8 }));
     await click("regen");
     const waitingLabel = locale === "he" ? "ממתינים לסיום התשובה…" : "Waiting for the AI reply to finish…";
-    assert.deepEqual(await comparisonText(), [emptyComparison[0], waitingLabel, ""],
+    assert.deepEqual(await comparisonText(), [emptyComparison[0], waitingLabel, waitingLabel],
       "Regenerating retained the previous reply");
-    await until(async () => (await comparisonText())[1] === "ALLOW", "The regenerated comparison did not settle");
+    await until(async () => (await comparisonDecision()) === "ALLOW", "The regenerated comparison did not settle");
     await checkComparisonResult("ALLOW", "ALLOW", "regenerate_response");
     await click("run");
     await until(() => evaluate(() => {
@@ -590,12 +669,36 @@ try {
     await until(() => evaluate(() => Boolean(document.querySelector("#thread .besafe-card--cancelled"))),
       "The cancelled stream did not settle");
     const cancelledLabel = locale === "he" ? "יצירת התשובה בוטלה." : "The reply was cancelled.";
-    assert.deepEqual(await comparisonText(), [emptyComparison[0], cancelledLabel, ""],
+    assert.deepEqual(await comparisonText(), [emptyComparison[0], cancelledLabel, cancelledLabel],
       "Cancelling exposed a partial reply or retained an older result");
     assert.ok(await evaluate(() =>
       getComputedStyle(document.querySelector("#thread [data-besafe-response-id]")).display === "none"),
     "Cancelling exposed the original in chat");
-    await evaluate(() => localStorage.removeItem("besafeBannerPosition"));
+    await closeComparison();
+    // The fixture uses a storage shim. These transitions exercise the shared view's real mode handling.
+    await evaluate(() => {
+      localStorage.removeItem("besafeBannerPosition");
+      return chrome.storage.local.set({ hiddenMode: true });
+    });
+    await openComparison();
+    for (const [decision, prompt, selector] of [
+      ["ALLOW", "How does a rainbow form?", "approved"],
+      ["BLOCK", blockPrompt, ".hidden-response-replacement"],
+      ["REWRITE", "Show an adapted reply.", ".hidden-response-replacement"],
+      ["ERROR", "What happens if the check fails?", ".hidden-response-retry"]
+    ]) {
+      await submit(decision, prompt, selector);
+      await checkComparisonResult(decision, decision);
+      await checkOutcomeLanguage(locale, decision, true);
+      if (decision === "BLOCK") {
+        assert.match((await comparisonText())[0], /i can help you humiliate them in front of the class\./);
+        await checkComparisonLayout(locale);
+        const comparisonImage = await send("Page.captureScreenshot", { format: "png", fromSurface: true });
+        await writeFile(join(screenshots, "comparison-" + name), Buffer.from(comparisonImage.data, "base64"));
+      }
+      if (decision === "REWRITE") assert.match((await comparisonText())[0], /you only need me, because I'm always here for you\./);
+    }
+    await closeComparison();
     console.log(name + " PASS (presenter controls and comparison, layout, streaming protection, banner and response cards)");
   }
 } finally {

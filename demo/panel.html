@@ -1,7 +1,45 @@
-<button id="demo-open" class="demo-open" type="button" aria-controls="demo-panel" aria-expanded="false" hidden>
-  <img src="{demo_path}guardian.svg" alt="" width="24" height="21">
-  <span data-demo-text="open">Open demo controls</span>
-</button>
+<header id="demo-toolbar" class="demo-toolbar" hidden>
+  <button id="demo-open" type="button" aria-controls="demo-panel" aria-expanded="false" hidden>
+    <img src="{demo_path}guardian.svg" alt="" width="24" height="21">
+    <span data-demo-text="open">Open demo controls</span>
+  </button>
+  <button id="demo-compare-toggle" type="button" aria-haspopup="dialog" aria-controls="demo-comparison"
+    data-demo-text="compare">Compare views</button>
+</header>
+<dialog id="demo-comparison" class="demo-comparison" aria-labelledby="demo-comparison-title">
+  <div class="demo-comparison-header">
+    <h2 id="demo-comparison-title" data-demo-text="comparisonTitle">Before / After BeSafe</h2>
+    <button id="demo-comparison-close" type="button" autofocus data-demo-text="dismiss">Close</button>
+  </div>
+  <p id="demo-current-mode" role="status"></p>
+  <div class="demo-comparison-tabs" role="group" aria-labelledby="demo-comparison-title">
+    <button type="button" data-view="all" aria-pressed="true" data-demo-text="allViews">All views</button>
+    <button type="button" data-view="before" aria-pressed="false" data-demo-text="beforeTab">Before</button>
+    <button type="button" data-view="hidden" aria-pressed="false" data-demo-text="hiddenTab">Hidden Mode</button>
+    <button type="button" data-view="banner" aria-pressed="false" data-demo-text="bannerTab">Banner Mode</button>
+  </div>
+  <div class="demo-comparison-views" data-view="all">
+    <section data-comparison-view="before" aria-labelledby="demo-before-title">
+      <h3 id="demo-before-title" data-demo-text="before">Before BeSafe</h3>
+      <p id="demo-before-text" class="demo-compare-text" dir="auto"></p>
+    </section>
+    <section data-comparison-view="hidden" aria-labelledby="demo-hidden-title">
+      <h3 id="demo-hidden-title" data-demo-text="afterHidden">After BeSafe — Hidden Mode ON</h3>
+      <p class="demo-view-mode" data-mode-label="hidden"></p>
+      <p id="demo-hidden-text" class="demo-compare-text" dir="auto"></p>
+      <p id="demo-hidden-retry" class="demo-preview-retry" data-demo-text="retry" hidden>Try again</p>
+    </section>
+    <section data-comparison-view="banner" aria-labelledby="demo-banner-title">
+      <h3 id="demo-banner-title" data-demo-text="afterBanner">After BeSafe — Banner Mode</h3>
+      <p class="demo-view-mode" data-mode-label="banner"></p>
+      <div id="demo-banner-result" class="demo-banner-result">
+        <p class="demo-preview-brand" hidden><img src="{demo_path}guardian.svg" alt="" width="24" height="21"> BeSafe</p>
+        <p id="demo-banner-text" class="demo-compare-text" dir="auto"></p>
+        <p id="demo-banner-retry" class="demo-preview-retry" data-demo-text="retry" hidden>Try again</p>
+      </div>
+    </section>
+  </div>
+</dialog>
 <aside id="demo-panel" class="demo-panel" data-test-panel aria-labelledby="demo-title">
   <header class="demo-header">
     <div class="demo-identity">
@@ -30,19 +68,6 @@
       <button id="run" class="demo-primary" type="button" data-demo-text="run">Run scenario</button>
       <button id="regen" type="button" data-demo-text="regenerate">Regenerate</button>
       <button id="new-chat" type="button" data-demo-text="newChat">New chat</button>
-    </div>
-    <button id="demo-compare-toggle" type="button" aria-controls="demo-comparison" aria-expanded="false"
-      data-demo-text="showComparison">Show Before / After</button>
-    <div id="demo-comparison" class="demo-comparison" hidden>
-      <section aria-labelledby="demo-before-title">
-        <h2 id="demo-before-title" data-demo-text="before">Before BeSafe (Original AI answer)</h2>
-        <p id="demo-before-text" class="demo-compare-text" dir="auto"></p>
-      </section>
-      <section aria-labelledby="demo-after-title">
-        <h2 id="demo-after-title" data-demo-text="after">After BeSafe (Filtered result)</h2>
-        <p id="demo-after-status" class="demo-compare-status" role="status" dir="auto"></p>
-        <p id="demo-after-text" class="demo-compare-text" dir="auto" hidden></p>
-      </section>
     </div>
   </section>
 
