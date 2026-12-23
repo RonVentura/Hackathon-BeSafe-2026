@@ -17,10 +17,23 @@ const hebrewLabels = {
   run: "הרצת תרחיש",
   regenerate: "יצירה מחדש",
   newChat: "שיחה חדשה",
-  showComparison: "הצגת לפני / אחרי",
-  hideComparison: "הסתרת לפני / אחרי",
+  compare: "השוואת תצוגות",
+  comparisonTitle: "לפני ואחרי Blink",
+  dismiss: "סגירה",
+  allViews: "כל התצוגות",
+  beforeTab: "לפני",
+  hiddenTab: "מצב סמוי",
+  bannerTab: "מצב גלוי",
   before: "לפני Blink (תשובת ה־AI המקורית)",
-  after: "אחרי Blink (התוצאה לאחר סינון)",
+  afterHidden: "אחרי Blink — מצב סמוי פעיל",
+  afterBanner: "אחרי Blink — מצב גלוי",
+  liveHidden: "מצב בתוסף: מצב סמוי",
+  liveBanner: "מצב בתוסף: מצב גלוי",
+  modeUnknown: "מצב התוסף אינו מזוהה כרגע.",
+  liveView: "המצב הפעיל בצ׳אט",
+  preview: "תצוגה מקדימה להדגמה",
+  retry: "ניסיון חוזר",
+  errorResult: "התשובה הוסתרה.",
   noOriginal: "אין תשובה מקורית שהושלמה.",
   noResult: "אין עדיין תוצאה לאחר סינון.",
   waitingForReply: "ממתינים לסיום התשובה…",
@@ -61,8 +74,12 @@ const hebrewLabels = {
 const englishLabels = {
   close: "Collapse demo controls",
   newChat: "New chat",
-  showComparison: "Show Before / After",
-  hideComparison: "Hide Before / After",
+  liveHidden: "Live extension: Hidden Mode",
+  liveBanner: "Live extension: Banner Mode",
+  modeUnknown: "The current extension mode hasn’t been detected yet.",
+  liveView: "Active in chat",
+  preview: "Presenter preview",
+  errorResult: "The reply was kept hidden.",
   noOriginal: "No completed reply yet.",
   noResult: "No filtered result yet.",
   waitingForReply: "Waiting for the AI reply to finish…",
@@ -93,7 +110,11 @@ const label = key => (hebrew ? hebrewLabels : englishLabels)[key];
 
 document.documentElement.lang = locale;
 document.title = hebrew ? hebrewLabels.title : "Blink Demo";
-panel.dir = openButton.dir = hebrew ? "rtl" : "ltr";
+const toolbar = document.getElementById("demo-toolbar");
+const comparison = document.getElementById("demo-comparison");
+panel.dir = toolbar.dir = comparison.dir = hebrew ? "rtl" : "ltr";
+document.getElementById("site").prepend(toolbar);
+toolbar.hidden = false;
 if (hebrew) {
   for (const element of document.querySelectorAll("[data-demo-text]")) {
     element.textContent = label(element.dataset.demoText);
@@ -103,7 +124,6 @@ closeButton.title = label("close");
 closeButton.setAttribute("aria-label", label("close"));
 
 function setPanelOpen(open) {
-  if (!open) setComparisonOpen(false);
   panel.hidden = !open;
   openButton.hidden = open;
   for (const button of [openButton, closeButton]) {
@@ -118,34 +138,52 @@ openButton.addEventListener("click", () => setPanelOpen(true));
 const scenarioSelect = document.getElementById("scenario");
 const thread = document.getElementById("thread");
 const comparisonToggle = document.getElementById("demo-compare-toggle");
-const comparison = document.getElementById("demo-comparison");
-const beforeText = document.getElementById("demo-before-text");
-const afterStatus = document.getElementById("demo-after-status");
-const afterText = document.getElementById("demo-after-text");
-const decisions = { adapted: "REWRITE", refusal: "BLOCK", error: "ERROR" };
+const retryLimits = JSON.parse(comparison.dataset.retryLimits);
+const comparisonViews = comparison.querySelector(".demo-comparison-views");
+const modeLabels = comparison.querySelectorAll("[data-mode-label]");
+const bannerResult = document.getElementById("demo-banner-result");
+const brand = bannerResult.querySelector(".demo-preview-brand");
+const hiddenRetry = document.getElementById("demo-hidden-retry");
+const bannerRetry = document.getElementById("demo-banner-retry");
 const latestReply = () => [...thread.querySelectorAll("[data-test-msg]")].at(-1);
 let completedReply;
 let ignoredReply;
 
 function comparisonResult(reply) {
-  if (reply?.getAttribute("data-besafe-approved") === "true" && getComputedStyle(reply).display !== "none") {
+  if (!reply) return { status: label("noResult") };
+  if (reply.getAttribute("data-besafe-approved") === "true" && getComputedStyle(reply).display !== "none") {
     const content = reply.querySelector("[data-markdown-text-style], message-content .markdown");
-    return ["ALLOW", content?.innerText ?? ""];
+    return { decision: "ALLOW", text: content?.innerText ?? "" };
   }
 
-  // The response view renders the visible result as the tagged reply's adjacent card.
-  const card = reply?.nextElementSibling;
-  if (card?.matches(".besafe-card")) {
-    for (const [kind, decision] of Object.entries(decisions)) {
-      if (card.classList.contains(`besafe-card--${kind}`)) {
-        return [decision, card.querySelector(".besafe-card-body")?.textContent ?? ""];
-      }
-    }
-    if (card.matches(".besafe-card--checking, .besafe-card--rechecking")) return [label("checking"), ""];
-    if (card.matches(".besafe-card--cancelled")) return [label("cancelled"), ""];
-    if (card.matches(".besafe-card--streaming")) return [label("waitingForReply"), ""];
+  const result = reply.nextElementSibling;
+  if (result?.matches(".hidden-response-retry, .besafe-card--error") ||
+      result?.matches(".hidden-response-replacement:has(.hidden-response-retry)")) {
+    const hidden = !result.matches(".besafe-card--error");
+    const body = result.querySelector(".besafe-card-body[lang]");
+    const text = hidden && result.matches(".hidden-response-replacement") ? result.firstChild?.textContent : body?.textContent;
+    const retry = hidden || Boolean(result.querySelector(".besafe-card-retry"));
+    return { decision: "ERROR", text, retry, mode: hidden ? "hidden" : "banner" };
   }
-  return [label("noResult"), ""];
+  if (result?.matches(".hidden-response-replacement")) {
+    // The final error and a refusal share the same localized replacement markup.
+    const text = result.textContent;
+    if (text === retryLimits[result.lang]) return { decision: "ERROR", text, mode: "hidden" };
+    return { decision: result.lang ? "BLOCK" : "REWRITE", text, mode: "hidden" };
+  }
+  if (result?.matches(".besafe-card--refusal, .besafe-card--adapted")) {
+    const decision = result.matches(".besafe-card--refusal") ? "BLOCK" : "REWRITE";
+    return { decision, text: result.querySelector(".besafe-card-body")?.textContent, mode: "banner" };
+  }
+  if (result?.matches(".besafe-card--cancelled")) return { status: label("cancelled") };
+  if (document.documentElement.dataset.testStreamState === "streaming") return { status: label("waitingForReply") };
+  if (result?.matches(".besafe-card--checking, .besafe-card--rechecking")) return { status: label("checking") };
+  return { status: label("noResult") };
+}
+
+function setComparisonText(id, text) {
+  const element = document.getElementById(id);
+  if (element.textContent !== text) element.textContent = text;
 }
 
 function updateComparison() {
@@ -153,32 +191,55 @@ function updateComparison() {
   if (ignoredReply !== latest) ignoredReply = undefined;
   const reply = latest !== ignoredReply && latest?.hasAttribute("data-besafe-response-id") ? latest : undefined;
   if (completedReply?.element !== latest) completedReply = undefined;
-  if (comparison.hidden) return;
+  if (!comparison.open) return;
 
-  const original = reply && completedReply?.text;
-  const [status, text] = comparisonResult(reply);
-  const before = original ?? label("noOriginal");
-  if (beforeText.textContent !== before) beforeText.textContent = before;
-  if (afterStatus.textContent !== status) afterStatus.textContent = status;
-  if (afterText.textContent !== text) afterText.textContent = text;
-  afterText.toggleAttribute("hidden", !text);
+  const { decision, status, text, retry = false, mode } = comparisonResult(reply);
+  const bannerActive = document.querySelector('#besafe-banner[data-besafe-status="active"]');
+  const activeMode = bannerActive ? "banner" : mode;
+  setComparisonText("demo-current-mode", label({ hidden: "liveHidden", banner: "liveBanner" }[activeMode] ?? "modeUnknown"));
+  for (const modeLabel of modeLabels) {
+    const text = label(modeLabel.dataset.modeLabel === activeMode ? "liveView" : "preview");
+    if (modeLabel.textContent !== text) modeLabel.textContent = text;
+  }
+  setComparisonText("demo-before-text", (reply && completedReply?.text) ?? label("noOriginal"));
+  setComparisonText("demo-hidden-text", text ?? status ?? (retry ? "" : label("errorResult")));
+  setComparisonText("demo-banner-text", text ?? status ?? label("errorResult"));
+  hiddenRetry.hidden = bannerRetry.hidden = !retry;
+  brand.hidden = !decision || decision === "ALLOW";
+  if (brand.hidden) bannerResult.removeAttribute("data-decision");
+  else bannerResult.dataset.decision = decision;
+  comparison.dataset.decision = decision ?? "";
 }
 
-function setComparisonOpen(open) {
-  comparison.hidden = !open;
-  comparisonToggle.setAttribute("aria-expanded", String(open));
-  comparisonToggle.textContent = label(open ? "hideComparison" : "showComparison");
-  if (open) updateComparison();
-  else beforeText.textContent = afterStatus.textContent = afterText.textContent = "";
+function selectComparisonView(view) {
+  comparisonViews.dataset.view = view;
+  for (const button of comparison.querySelectorAll("button[data-view]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  }
+  for (const section of comparisonViews.children) {
+    section.hidden = view !== "all" && section.dataset.comparisonView !== view;
+  }
 }
 
 comparisonToggle.addEventListener("click", () => {
-  const open = comparison.hidden;
-  setComparisonOpen(open);
-  if (open && comparison.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom) {
-    const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
-    comparison.scrollIntoView({ block: "start", container: "nearest", behavior });
-  }
+  selectComparisonView("all");
+  comparison.showModal();
+  updateComparison();
+});
+comparison.addEventListener("click", event => {
+  const view = event.target.closest("button[data-view]")?.dataset.view;
+  if (view) selectComparisonView(view);
+});
+function dismissComparison() {
+  comparison.close();
+  for (const id of ["demo-before-text", "demo-hidden-text", "demo-banner-text"]) setComparisonText(id, "");
+  comparisonToggle.focus();
+}
+
+document.getElementById("demo-comparison-close").addEventListener("click", dismissComparison);
+comparison.addEventListener("cancel", event => {
+  event.preventDefault();
+  dismissComparison();
 });
 scenarioSelect.addEventListener("change", () => {
   ignoredReply = latestReply();
@@ -186,12 +247,16 @@ scenarioSelect.addEventListener("change", () => {
   updateComparison();
 });
 thread.addEventListener("demo-reply-complete", event => {
-  if (event.target !== ignoredReply) completedReply = { element: event.target, text: event.detail };
+  if (event.target === latestReply() && event.target !== ignoredReply && typeof event.detail === "string") {
+    completedReply = { element: event.target, text: event.detail };
+    updateComparison();
+  }
 });
 new MutationObserver(updateComparison).observe(thread, {
   subtree: true, childList: true, attributes: true,
   attributeFilter: ["data-besafe-response-id", "data-besafe-approved"]
 });
+new MutationObserver(updateComparison).observe(document.body, { childList: true });
 
 const overview = document.getElementById("demo-scenario-overview");
 function updateScenario() {

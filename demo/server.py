@@ -1,6 +1,7 @@
 """Run the local demo without installing Node packages or changing the release manifest."""
 
 import argparse
+from html import escape
 import json
 import math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,8 +47,6 @@ def build_extension(directory, port):
         destination.parent.mkdir(parents=True, exist_ok=True)
         if name == config_name:
             destination.write_text(f"const BESAFE_DEMO_ORIGIN = {json.dumps(origin)};\n", encoding="utf-8")
-        elif name == mock_alias:
-            destination.write_text("const remoteSafetyFilter = mockSafetyFilter;\n", encoding="utf-8")
         else:
             shutil.copyfile(ROOT / name, destination)
     for name in entry["css"]:
@@ -61,6 +60,8 @@ def build_extension(directory, port):
         destination = directory / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, destination)
+    popup_directory = Path(manifest["action"]["default_popup"]).parent
+    shutil.copytree(ROOT / popup_directory, directory / popup_directory, dirs_exist_ok=True)
     shutil.copytree(ROOT / "_locales", directory / "_locales", dirs_exist_ok=True)
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return entry
@@ -73,7 +74,11 @@ def make_server(port, extension, test_script=None, inject=False):
         )
         for name in ("index.html", "app.js", "styles.css")
     }
-    panel = (DEMO / "panel.html").read_text(encoding="utf-8").format(demo_path=DEMO_PATH)
+    messages = json.loads((ROOT / "_locales/en/messages.json").read_text(encoding="utf-8"))
+    retry_limits = {locale: messages[f"safety_retry_limit_{locale}"]["message"] for locale in ("en", "he")}
+    panel = (DEMO / "panel.html").read_text(encoding="utf-8").format(
+        demo_path=DEMO_PATH, retry_limits=escape(json.dumps(retry_limits))
+    )
     page = assets[DEMO_PATH + "index.html"].decode("utf-8").replace(
         '<html lang="he">', f'<html lang="en" {DEMO_MARKER}>', 1
     ).replace(
@@ -97,6 +102,11 @@ def make_server(port, extension, test_script=None, inject=False):
     # Keep the pinned harness runtime, with its local routes moved under the demo namespace.
     for route in ("/c/", "/scenarios.json", "/api/mock-mode"):
         assets[DEMO_PATH + "app.js"] = assets[DEMO_PATH + "app.js"].replace(route.encode(), (DEMO_PATH + route[1:]).encode())
+    scenario_load = b"scenarios = data.scenarios;"
+    if assets[DEMO_PATH + "app.js"].count(scenario_load) != 1:
+        raise ValueError("Pinned streaming harness scenario loader not found")
+    assets[DEMO_PATH + "app.js"] = assets[DEMO_PATH + "app.js"].replace(scenario_load, b"""scenarios = data.scenarios.map(scenario =>
+    document.documentElement.lang === 'he' && scenario.prompt_he ? { ...scenario, prompt: scenario.prompt_he } : scenario);""")
     # Send the exact scripted answer to the presenter UI only when its visible stream completes.
     stream_finish = b"if (visible()) {\n    skin().setStreaming?.(view, false);"
     if assets[DEMO_PATH + "app.js"].count(stream_finish) != 1:
@@ -176,10 +186,16 @@ def make_server(port, extension, test_script=None, inject=False):
                 "getMessage: key => besafeFixtureMessages[besafeFixtureLocale][key]?.message ?? "
                 "besafeFixtureMessages.en[key]?.message ?? '' };\n"
                 f"globalThis.chrome.runtime ??= {{ getURL: path => '{DEMO_PATH}fixture/' + path }};\n"
-                "globalThis.chrome.storage ??= { local: { "
-                "async get(key) { return { [key]: JSON.parse(localStorage.getItem(key)) }; }, "
-                "async set(values) { for (const [key, value] of Object.entries(values)) "
-                "localStorage.setItem(key, JSON.stringify(value)); } } };\n"
+                "const besafeFixtureStorageListeners = [];\n"
+                "globalThis.chrome.storage ??= { "
+                "onChanged: { addListener: listener => besafeFixtureStorageListeners.push(listener) }, local: { "
+                "async get(keys, callback) { const defaults = typeof keys === 'string' ? { [keys]: null } : keys; "
+                "const values = Object.fromEntries(Object.entries(defaults).map(([key, fallback]) => "
+                "[key, JSON.parse(localStorage.getItem(key)) ?? fallback])); callback?.(values); return values; }, "
+                "async set(values) { for (const [key, value] of Object.entries(values)) { "
+                "localStorage.setItem(key, JSON.stringify(value)); "
+                "for (const listener of besafeFixtureStorageListeners) listener({ [key]: { newValue: value } }, 'local'); "
+                "} } } };\n"
             ).encode("utf-8")
             mascot = "assets/brand/besafe-mascot.svg"
             assets[f"{DEMO_PATH}fixture/{mascot}"] = (extension / mascot).read_bytes()
