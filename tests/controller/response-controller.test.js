@@ -14,6 +14,7 @@ const completedInput = { question: "Q", response: "A", history: [{ role: "user",
 const rewrite = "Candidate rewrite";
 const refusal = catalogs.en.safety_refusal_he.message;
 const supportiveFallback = catalogs.en.safety_supportive_fallback_he.message;
+const retryLimit = catalogs.en.safety_retry_limit_he.message;
 const retryableError = ["status", "reply", "ERROR", { canRetry: true }];
 const retryableFallback = ["status", "reply", "ERROR", { canRetry: true, body: supportiveFallback, locale: "he" }];
 
@@ -782,26 +783,21 @@ test("retry uses the completed input under the same ID and ignores double-clicks
   assert.equal(timerCount(), 0);
 });
 
-test("an uncertain ALLOW stays retryable until a complete assessment approves the reply", async () => {
-  const uncertain = filterResult("ALLOW", { severity: "unknown" });
-  const results = [uncertain, uncertain, filterResult("ALLOW")];
+test("an uncertain ALLOW stays retryable and a complete assessment on the second try approves the reply", async () => {
+  const results = [filterResult("ALLOW", { severity: "unknown" }), filterResult("ALLOW")];
   const { calls, checkedInputs, controller, token } = setup(async () => results.shift());
   controller.onResponseStart(token, "reply");
   await controller.onResponseComplete("reply", completedInput);
   assert.deepEqual(calls.at(-1), retryableError);
+  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
   assert.equal(checkedInputs.length, 1);
 
   await controller.retryCheck("reply");
-  assert.deepEqual(calls.at(-1), retryableError);
-  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
-  assert.equal(checkedInputs.length, 2);
-
-  await controller.retryCheck("reply");
   assert.deepEqual(calls.at(-1), ["original", "reply"]);
-  assert.deepEqual(checkedInputs, [completedInput, completedInput, completedInput]);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput]);
 });
 
-test("repeated failure remains retryable until a REWRITE displays the replacement", async () => {
+test("after two failed checks the reply stays hidden, a final message appears, and Retry stops", async () => {
   const results = [
     filterResult("ERROR"), null,
     filterResult("REWRITE", { rewrittenResponse: rewrite })
@@ -809,18 +805,16 @@ test("repeated failure remains retryable until a REWRITE displays the replacemen
   const { calls, checkedInputs, controller, token } = setup(async () => results.shift());
   controller.onResponseStart(token, "reply");
   await controller.onResponseComplete("reply", completedInput);
-  await controller.retryCheck("reply");
   assert.deepEqual(calls.at(-1), retryableError);
-  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
 
   await controller.retryCheck("reply");
+  assert.deepEqual(calls.at(-1), ["status", "reply", "ERROR", { body: retryLimit, locale: "he" }]);
+  assert.equal(calls.some(([type]) => type === "original" || type === "replacement"), false);
+
+  const callCount = calls.length;
   await controller.retryCheck("reply");
-  assert.deepEqual(calls.slice(-2), [
-    ["status", "reply", "CHECKING", undefined],
-    ["replacement", "reply", rewrite]
-  ]);
-  assert.deepEqual(checkedInputs, [completedInput, completedInput, completedInput]);
-  assert.ok(!calls.some(([type]) => type === "original"));
+  assert.equal(calls.length, callCount);
+  assert.deepEqual(checkedInputs, [completedInput, completedInput]);
 });
 
 test("retry rejects the expired attempt's ALLOW while a fresh check is pending", async () => {

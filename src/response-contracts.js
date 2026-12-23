@@ -81,6 +81,7 @@ const BESAFE_APPROVED_ATTRIBUTE = "data-besafe-approved";
  * retryCheck with the same ID.
  *
  * @typedef {object} ResponseUI
+ * @property {(enabled: boolean) => void} setHiddenMode Updates the mode and redraws tracked responses.
  * @property {(responseId: ResponseId) => void} hideResponse Clears original approval for this generation.
  * @property {(responseId: ResponseId, status: Status, options?: { canRetry?: boolean, body?: string, locale?: "en" | "he" }) => void} showStatus Hides the original, accepts a plain-text body override with its optional language, and offers retry on ERROR when enabled.
  * @property {(responseId: ResponseId, approval: OriginalApproval) => boolean} showOriginalResponse Approves only the exact connected, uniquely tagged element while isCurrent is true. Returns false if it cannot reveal safely.

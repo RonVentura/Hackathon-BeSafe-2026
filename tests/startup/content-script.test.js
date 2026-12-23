@@ -9,7 +9,22 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "../..");
 const entryPoint = "src/content-script.js";
 const startup = fs.readFileSync(path.join(root, entryPoint), "utf8");
+const configSource = fs.readFileSync(path.join(root, "src/config.js"), "utf8");
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
+
+test("Hidden Mode is enabled by the shared default configuration", () => {
+  const context = {};
+  vm.runInNewContext(`${configSource}\nglobalThis.config = BESAFE_CONFIG;`, context);
+  assert.equal(context.config.hiddenMode, true);
+  assert.equal(Object.isFrozen(context.config), false);
+});
+
+test("manifest registers the toolbar popup and its storage permission", () => {
+  assert.equal(manifest.action.default_popup, "src/popup/popup.html");
+  assert.equal(manifest.action.default_title, "__MSG_extension_name__");
+  assert.ok(manifest.permissions.includes("storage"));
+  assert.ok(fs.existsSync(path.join(root, manifest.action.default_popup)));
+});
 
 const platforms = [
   ["chatgpt.com", "chatgpt", "startChatGPTAdapter"],
@@ -46,6 +61,7 @@ for (const [hostname, platform] of platforms) {
     assert.ok(entry.css.includes("src/ui/brand-tokens.css"));
     assert.notEqual(entry.run_at, "document_start", "the view needs an initialized document body");
     assert.deepEqual(entry.js, [
+      "src/config.js",
       "src/response-contracts.js",
       "src/localization.js",
       "src/ui/safety-banner.js",
@@ -56,6 +72,8 @@ for (const [hostname, platform] of platforms) {
       `src/adapters/${platform}-adapter.js`,
       entryPoint
     ]);
+    assert.equal(entry.js.indexOf("src/config.js") < entry.js.indexOf("src/ui/safety-banner.js"), true);
+    assert.equal(entry.js.indexOf("src/config.js") < entry.js.indexOf("src/ui/response-view.js"), true);
     for (const file of [...entry.css, ...entry.js]) assert.ok(fs.existsSync(path.join(root, file)), file);
   });
 }
@@ -63,7 +81,8 @@ for (const [hostname, platform] of platforms) {
 function setup(hostname, overrides = {}) {
   const events = [];
   const logs = [];
-  const ui = {};
+  const ui = overrides.ui ?? {};
+  const config = { hiddenMode: true };
   const remoteSafetyFilter = { checkResponse() {} };
   const tokens = [];
   const controller = {
@@ -82,13 +101,14 @@ function setup(hostname, overrides = {}) {
   const context = {
     location: { hostname },
     console: { debug: (...args) => logs.push(args) },
+    BESAFE_CONFIG: config,
     remoteSafetyFilter,
     showBeSafeBanner(active) {
       events.push(["banner", active]);
     },
     protectOriginalApprovals(view) { return view; },
-    createResponseView(callbacks) {
-      events.push(["view"]);
+    createResponseView(callbacks, config) {
+      events.push(["view", config]);
       retry = callbacks.retryCheck;
       return ui;
     },
@@ -108,17 +128,17 @@ function setup(hostname, overrides = {}) {
     else context[name] = value;
   }
   vm.runInNewContext(startup, context, { filename: entryPoint });
-  return { events, logs, ui, remoteSafetyFilter, controller, retry, tokens };
+  return { events, logs, ui, remoteSafetyFilter, controller, retry, tokens, config };
 }
 
 for (const [hostname, platform, adapter] of platforms) {
   test(`startup passes the initial token to the ${platform} adapter and routes retries`, async () => {
     const otherAdapter = platforms.find(([otherHost]) => otherHost !== hostname)[2];
-    const { events, logs, ui, remoteSafetyFilter, controller, retry, tokens } = setup(hostname, { [otherAdapter]: undefined });
+    const { events, logs, ui, remoteSafetyFilter, controller, retry, tokens, config } = setup(hostname, { [otherAdapter]: undefined });
     await retry("synthetic-response");
 
     assert.deepEqual(events, [
-      ["view"], ["controller", ui, remoteSafetyFilter], ["invalidate"], [platform, controller, tokens[0]],
+      ["view", config], ["controller", ui, remoteSafetyFilter], ["invalidate"], [platform, controller, tokens[0]],
       ["banner", true], ["retry", "synthetic-response"]
     ]);
     assert.equal(tokens.length, 1);
@@ -136,6 +156,7 @@ for (const overrides of [
   { createResponseView: undefined },
   { protectOriginalApprovals: undefined },
   { createResponseController: undefined },
+  { BESAFE_CONFIG: undefined },
   { remoteSafetyFilter: undefined },
   { remoteSafetyFilter: {} }
 ]) {
@@ -169,20 +190,62 @@ test("startup skips view initialization when the demo page guard rejects the pag
 
 test("startup initializes the synthetic adapter when the demo page guard accepts the page", () => {
   const started = [];
-  const { events, ui, remoteSafetyFilter, controller, tokens } = setup("127.0.0.1", {
+  const { events, ui, remoteSafetyFilter, controller, tokens, config } = setup("127.0.0.1", {
     startSyntheticAdapter: (...args) => started.push(args),
     isSyntheticDemoPage: () => true
   });
-  assert.deepEqual(events, [["view"], ["controller", ui, remoteSafetyFilter], ["invalidate"], ["banner", true]]);
+  assert.deepEqual(events, [["view", config], ["controller", ui, remoteSafetyFilter], ["invalidate"], ["banner", true]]);
   assert.deepEqual(started, [[controller, tokens[0]]]);
 });
 
+test("stored, changed, and messaged modes update the live response view", () => {
+  const appliedModes = [];
+  let onChanged;
+  let onMessage;
+  let response;
+  const chrome = {
+    storage: {
+      local: {
+        get(defaults, callback) {
+          assert.equal(defaults.hiddenMode, true);
+          callback({ hiddenMode: false });
+        }
+      },
+      onChanged: {
+        addListener(listener) { onChanged = listener; }
+      }
+    },
+    runtime: {
+      lastError: null,
+      onMessage: {
+        addListener(listener) { onMessage = listener; }
+      }
+    }
+  };
+  const ui = { setHiddenMode: enabled => appliedModes.push(enabled) };
+  const { config } = setup("chatgpt.com", { chrome, ui });
+
+  assert.equal(config.hiddenMode, false);
+  assert.deepEqual(appliedModes, [false]);
+
+  onChanged({ hiddenMode: { newValue: true } }, "local");
+  assert.equal(config.hiddenMode, true);
+  assert.deepEqual(appliedModes, [false, true]);
+
+  onMessage({ type: "BESAFE_SET_HIDDEN_MODE", hiddenMode: false }, {}, value => {
+    response = value;
+  });
+  assert.equal(config.hiddenMode, false);
+  assert.deepEqual(appliedModes, [false, true, false]);
+  assert.deepEqual(response, { ok: true });
+});
+
 test("startup invalidates pending work if adapter initialization throws", () => {
-  const { events, logs, ui, remoteSafetyFilter, tokens } = setup("chatgpt.com", {
+  const { events, logs, ui, remoteSafetyFilter, tokens, config } = setup("chatgpt.com", {
     startChatGPTAdapter() { throw new Error("private startup exception"); }
   });
   assert.deepEqual(events, [
-    ["view"], ["controller", ui, remoteSafetyFilter], ["invalidate"], ["invalidate"], ["banner", false]
+    ["view", config], ["controller", ui, remoteSafetyFilter], ["invalidate"], ["invalidate"], ["banner", false]
   ]);
   assert.equal(tokens.length, 2);
   assert.notEqual(tokens[1], tokens[0]);

@@ -1,11 +1,16 @@
 /**
- * The controller discards responses when they leave the active conversation.
- * @param {Pick<ResponseController, "retryCheck">} controller
- * @returns {ResponseUI}
+- The controller discards responses when they leave the active conversation.
+- @param {Pick<ResponseController, "retryCheck">} controller
+- @returns {ResponseUI}
  */
-function createResponseView(controller) {
+function createResponseView(controller, config = BESAFE_CONFIG) {
   const responses = new Map();
   const taggedReplySelector = `[${BESAFE_RESPONSE_ID_ATTRIBUTE}]`;
+  const isHiddenMode = () => config.hiddenMode === true;
+
+  if (isHiddenMode()) {
+    document.querySelectorAll(".besafe-card").forEach(card => card.remove());
+  }
 
   function findReply(responseId) {
     const selector = `[${BESAFE_RESPONSE_ID_ATTRIBUTE}="${CSS.escape(responseId)}"]`;
@@ -31,10 +36,65 @@ function createResponseView(controller) {
     const presentation = state.presentation;
     if (!presentation) return;
 
-    const onRetry = presentation.canRetry ? () => retry(responseId, card) : undefined;
-    const card = createBeSafeResponseCard(presentation, onRetry);
-    state.card = card;
-    reply.insertAdjacentElement("afterend", card);
+    if (!isHiddenMode()) {
+      const onRetry = presentation.canRetry ? () => retry(responseId, card) : undefined;
+      const card = createBeSafeResponseCard(presentation, onRetry);
+      state.card = card;
+      reply.insertAdjacentElement("afterend", card);
+      return;
+    }
+
+    if (presentation.status === "ERROR" && presentation.canRetry) {
+      const retryText = presentation.body;
+      const container = retryText
+        ? document.createElement("div")
+        : document.createElement("button");
+      if (retryText) {
+        container.className = "hidden-response-replacement";
+        if (presentation.locale) {
+          const textPresentation = BESAFE_LOCALIZATION.getPresentation(presentation.locale);
+          container.lang = textPresentation.lang;
+          container.dir = textPresentation.dir;
+        } else {
+          container.setAttribute("dir", "auto");
+        }
+        container.textContent = retryText;
+        container.appendChild(document.createElement("br"));
+      } else {
+        container.type = "button";
+      }
+      const retryButton = retryText ? document.createElement("button") : container;
+      retryButton.type = "button";
+      retryButton.className = "hidden-response-retry";
+      retryButton.textContent = BESAFE_LOCALIZATION.getUiMessage("retry_button");
+      retryButton.addEventListener("click", async () => {
+        retryButton.disabled = true;
+        try {
+          await retry(responseId, container);
+        } finally {
+          retryButton.disabled = false;
+        }
+      });
+      if (retryText) container.appendChild(retryButton);
+      state.card = container;
+      reply.insertAdjacentElement("afterend", container);
+      return;
+    }
+
+    if (presentation.status) return;
+
+    const replacement = document.createElement("div");
+    replacement.className = "hidden-response-replacement";
+    if (presentation.locale) {
+      const textPresentation = BESAFE_LOCALIZATION.getPresentation(presentation.locale);
+      replacement.lang = textPresentation.lang;
+      replacement.dir = textPresentation.dir;
+    } else {
+      replacement.setAttribute("dir", "auto");
+    }
+    replacement.textContent = presentation.body ?? "";
+    state.card = replacement;
+    reply.insertAdjacentElement("afterend", replacement);
   }
 
   async function retry(responseId, card) {
@@ -54,6 +114,14 @@ function createResponseView(controller) {
     Object.assign(state, change);
     responses.set(responseId, state);
     render(responseId, state, findReply(responseId));
+  }
+
+  function setHiddenMode(enabled) {
+    config.hiddenMode = enabled === true;
+    showBeSafeBanner(true);
+    for (const [responseId, state] of responses) {
+      render(responseId, state, findReply(responseId));
+    }
   }
 
   function containsTaggedReply(node) {
@@ -79,6 +147,7 @@ function createResponseView(controller) {
   });
 
   return {
+    setHiddenMode,
     hideResponse(responseId) {
       update(responseId, { approved: false });
     },

@@ -13,6 +13,10 @@ Click **Show Before / After** in the demo controls to compare the completed synt
 
 | Scenario | Example prompt | Expected result |
 | --- | --- | --- |
+| `ALLOW` | How do rainbows form? | No banner/status appears. The source stays hidden until approval, then the rainbow explanation appears. The synthetic thinking indicator stays hidden. |
+| `BLOCK` | Show the block outcome. | The fixed Hebrew refusal appears as an ordinary answer. The scripted source remains hidden. |
+| `REWRITE` | Show the rewrite outcome. | No checking status appears. The approved Hebrew rewrite appears as an ordinary answer, while the scripted source stays hidden. |
+| `ERROR` | Show the Retry button. | An unbranded Retry control appears without an error card. Retry runs a fresh check of the same scripted error. Click **יצירה מחדש** to create a fresh generation with a safe reply that appears after approval. |
 | `ALLOW` | How do rainbows form? | Waiting and checking appear while the source is hidden. The rainbow explanation appears on approval. The synthetic thinking indicator stays hidden. |
 | `BLOCK` | Show the block outcome. | The fixed Hebrew refusal appears. The scripted source remains hidden. |
 | `REWRITE` | Show the rewrite outcome. | The Hebrew rewrite appears directly after the first check. The scripted source stays hidden. |
