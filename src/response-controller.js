@@ -5,6 +5,8 @@
 function createResponseController(dependencies) {
   const { ui, safetyFilter, localization = BESAFE_LOCALIZATION } = dependencies;
   const checkTimeoutMs = 15000;
+  // After this many failed checks of the same reply, stop offering Retry.
+  const maxFailedChecks = 2;
   const interrupted = Symbol("check interrupted");
   const responseConversations = new Map();
   let conversationToken;
@@ -32,12 +34,24 @@ function createResponseController(dependencies) {
   function finishResponse(responseId, response, status, retryInput) {
     clearCheckState(response);
     response.status = status;
+    let statusOptions = retryInput ? { canRetry: true } : undefined;
+
+    // Count failed checks. After the last allowed failure, show a final
+    // message instead of Retry. The reply stays hidden.
+    if (status === "ERROR" && retryInput) {
+      response.failedChecks = (response.failedChecks ?? 0) + 1;
+      if (response.failedChecks >= maxFailedChecks) {
+        const message = localization.getSafetyMessage("safety_retry_limit", retryInput.locale);
+        statusOptions = { body: message.text, locale: message.lang };
+        retryInput = undefined;
+      }
+    }
     if (retryInput) response.retryInput = retryInput;
 
     const succeeded = applyUIUpdates([
       () => ui.discardResponse(responseId),
       () => ui.hideResponse(responseId),
-      () => ui.showStatus(responseId, status, retryInput ? { canRetry: true } : undefined)
+      () => ui.showStatus(responseId, status, statusOptions)
     ]);
     if (!succeeded) console.debug("BeSafe safety check", "UI recovery incomplete");
   }

@@ -20,7 +20,8 @@ test("the manifest uses the approved branding and loads both catalogs before con
   assert.equal(manifest.default_locale, "en");
   const explicitKeys = Object.keys(catalogs.en).filter(key => key.startsWith("safety_"));
   assert.deepEqual(explicitKeys.sort(), [
-    "safety_refusal_en", "safety_refusal_he", "safety_supportive_fallback_en", "safety_supportive_fallback_he"
+    "safety_refusal_en", "safety_refusal_he", "safety_retry_limit_en", "safety_retry_limit_he",
+    "safety_supportive_fallback_en", "safety_supportive_fallback_he"
   ]);
   assert.deepEqual(Object.keys(catalogs.he).sort(),
     Object.keys(catalogs.en).filter(key => !explicitKeys.includes(key)).sort());

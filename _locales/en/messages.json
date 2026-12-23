@@ -31,5 +31,13 @@
   "safety_supportive_fallback_he": {
     "message": "לא הצלחתי לתת תשובה מתאימה כרגע. אם השאלה מטרידה אותך, אפשר לדבר עם מבוגר שסומכים עליו. אפשר גם לנסות שוב.",
     "description": "Supportive message selected for a Hebrew conversation. Keep this key in the default catalog so it is available in all browser locales."
+  },
+  "safety_retry_limit_en": {
+    "message": "Sorry, I couldn’t check this reply. Please try again later or ask a different question.",
+    "description": "Final message for an English conversation after the safety check failed the maximum number of times. Retry is no longer offered."
+  },
+  "safety_retry_limit_he": {
+    "message": "מצטער, לא הצלחתי לבדוק את התשובה הזו. אפשר לנסות שוב מאוחר יותר או לשאול שאלה אחרת.",
+    "description": "Final message for a Hebrew conversation after the safety check failed the maximum number of times. Keep this key in the default catalog so it is available in all browser locales."
   }
 }
