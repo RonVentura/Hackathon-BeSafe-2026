@@ -97,6 +97,14 @@ def make_server(port, extension, test_script=None, inject=False):
     # Keep the pinned harness runtime, with its local routes moved under the demo namespace.
     for route in ("/c/", "/scenarios.json", "/api/mock-mode"):
         assets[DEMO_PATH + "app.js"] = assets[DEMO_PATH + "app.js"].replace(route.encode(), (DEMO_PATH + route[1:]).encode())
+    # Send the exact scripted answer to the presenter UI only when its visible stream completes.
+    stream_finish = b"if (visible()) {\n    skin().setStreaming?.(view, false);"
+    if assets[DEMO_PATH + "app.js"].count(stream_finish) != 1:
+        raise ValueError("Pinned streaming harness completion hook not found")
+    assets[DEMO_PATH + "app.js"] = assets[DEMO_PATH + "app.js"].replace(stream_finish, stream_finish + b"""
+    if (result === 'done') {
+      view.root.dispatchEvent(new CustomEvent('demo-reply-complete', { bubbles: true, detail: turn.text }));
+    }""")
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -193,7 +201,7 @@ def make_server(port, extension, test_script=None, inject=False):
                 )
         test_output = ""
         if test_script:
-            assets[DEMO_PATH + "browser-test.js"] = test_script.read_bytes()
+            assets[DEMO_PATH + "browser-test.js"] = test_script
             test_output = f'<output id="besafe-test">PENDING</output><script src="{DEMO_PATH}browser-test.js" defer></script>'
             for marked in (False, True):
                 marker = f" {DEMO_MARKER}" if marked else ""

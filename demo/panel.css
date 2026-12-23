@@ -147,6 +147,39 @@ html[data-besafe-synthetic-demo] body:has(.demo-panel[hidden]) .site { grid-colu
 
 .demo-actions .demo-primary:hover { border-color: var(--demo-hover); background: var(--demo-hover); color: #ffffff; }
 
+#demo-compare-toggle { inline-size: 100%; margin-block-start: 8px; }
+#thread .turn-actions { display: none; }
+
+.demo-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-block-start: 10px;
+  scroll-margin-block-start: 12px;
+}
+
+.demo-comparison[hidden] { display: none; }
+.demo-comparison section {
+  padding: 12px;
+  border: 1px solid var(--demo-border);
+  border-radius: 9px;
+  background: var(--demo-panel-bg);
+  overflow-wrap: anywhere;
+}
+
+.demo-comparison h2 { font-size: 13px; }
+.demo-compare-status {
+  inline-size: fit-content;
+  padding: 2px 8px;
+  border: 1px solid var(--demo-border);
+  border-radius: 999px;
+  background: var(--demo-tint);
+  color: var(--demo-accent-ink);
+  font-weight: 700;
+}
+.demo-comparison p { margin-block-start: 6px; font-size: 13px; }
+.demo-compare-text { white-space: pre-wrap; unicode-bidi: plaintext; }
+
 .demo-stream {
   flex: none;
   padding: 2px 8px;

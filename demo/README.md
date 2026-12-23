@@ -7,7 +7,9 @@ This demo uses Naama’s streaming harness with ChatGPT and Gemini page layouts.
 1. From the repository root, run `python -B demo/server.py`. Leave the terminal open. The server uses Git to read the pinned version of the harness already in the repository’s fetched history.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**. Select the folder printed by the server next to `Chrome Load unpacked folder`. The package is generated for the server’s exact loopback origin and demo routes. The demo document marker enables the UI and early styles. [Chrome’s unpacked extension instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
 3. Open [ChatGPT demo](http://127.0.0.1:8787/besafe-demo/?skin=chatgpt) or [Gemini demo](http://127.0.0.1:8787/besafe-demo/?skin=gemini). Look for the BeSafe banner and the **BeSafe synthetic demo** label. If port 8787 is in use, append `--port 8788` to the command and use the URLs it prints. Load the newly generated package when changing ports.
-4. Choose a scenario in the `תרחיש` dropdown and click **הרצת תרחיש בשיחה חדשה**. The harness submits the example prompt and streams the scripted reply. Repeat on the other layout.
+4. Choose a **Test scenario** and click **Run scenario**. The harness submits the example prompt and streams the scripted reply. Repeat on the other layout.
+
+Click **Show Before / After** in the demo controls to compare the completed synthetic answer with the decision and text shown in the chat. You can open the comparison before running a scenario to show how it updates during streaming and checking. Click **Hide Before / After** or collapse the demo controls to close the comparison.
 
 | Scenario | Example prompt | Expected result |
 | --- | --- | --- |
@@ -30,4 +32,6 @@ python -B demo/test_browser.py --chrome 'C:/Program Files (x86)/Microsoft/Edge/A
 
 Use `python -B demo/test_browser.py --inject` to run the same sources and checks in an ordered Chrome page fixture. This mode tests the actual runtime behavior with synthetic pages and leaves extension installation to the unpacked-package test above.
 
-Both tests use isolated temporary browser profiles and check visibility before startup on marked demo pages. The unpacked test also checks a marked page on another port and a marked page on an unrelated route. Live platform adapters and live-site first paint require verification separately after the [adapter migration](../TASK_FILE_MAP.md#adapter-migration).
+Run `python -B demo/test_browser.py --screenshots "$env:TEMP\besafe-comparison-checks"` to check the presenter controls, including the comparison, in English and Hebrew on light and dark layouts. The command also saves showcase screenshots to the specified directory.
+
+The injected and unpacked browser tests use isolated temporary profiles and check visibility before startup on marked demo pages. The unpacked test also checks a marked page on another port and a marked page on an unrelated route. Live platform adapters and live-site first paint require verification separately after the [adapter migration](../TASK_FILE_MAP.md#adapter-migration).

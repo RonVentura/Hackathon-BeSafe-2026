@@ -20,13 +20,29 @@ def find_chrome():
     return "chromium"
 
 
+def demo_browser_checks():
+    script = (ROOT / "tests/streaming/demo-browser-checks.js").read_text(encoding="utf-8")
+    # Keep checking the hidden Copy control and exercise regeneration through the presenter sidebar.
+    replacements = (
+        ('expect(copy.getClientRects().length, "ChatGPT fixture Copy is unavailable for testing");',
+         'expect(!copy.getClientRects().length, "ChatGPT fixture Copy is visible");'),
+        ('expect(turnRegenerate.getClientRects().length, "ChatGPT fixture Regenerate is unavailable for testing");',
+         'expect(!turnRegenerate.getClientRects().length, "ChatGPT fixture Regenerate is visible");'),
+        ('turnRegenerate.click();', 'document.getElementById("regen").click();'),
+    )
+    for old, new in replacements:
+        if script.count(old) != 1:
+            raise ValueError(f"Shared demo browser check changed: {old}")
+        script = script.replace(old, new)
+    return script.encode("utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chrome", type=Path, default=find_chrome(), help="Path to a Chromium browser executable")
     parser.add_argument("--inject", action="store_true", help="Load the same scripts directly if Chrome blocks CLI extension installation")
     parser.add_argument("--screenshots", type=Path, help="Run interaction checks and save the five showcase PNGs")
     options = parser.parse_args()
-    test_script = ROOT / "tests/streaming/demo-browser-checks.js"
     with tempfile.TemporaryDirectory(prefix="besafe-browser-") as temporary:
         temp = Path(temporary)
         if options.screenshots:
@@ -39,7 +55,7 @@ def main():
                 finally:
                     server.shutdown()
             return
-        with make_server(0, temp / "extension", test_script, options.inject) as server, \
+        with make_server(0, temp / "extension", demo_browser_checks(), options.inject) as server, \
              ThreadingHTTPServer(("127.0.0.1", 0), server.RequestHandlerClass) as other_origin:
             for fixture_server in (server, other_origin):
                 Thread(target=fixture_server.serve_forever, daemon=True).start()
